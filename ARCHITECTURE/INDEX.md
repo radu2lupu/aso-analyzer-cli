@@ -12,7 +12,9 @@ no dependencies, no install step beyond a symlink. Five subcommands
 progress and errors go to stderr. Exit 0 on success, 1 on network/HTTP
 failure, 130 on interrupt.
 
-A Claude Code agent skill ships in `skill/SKILL.md`.
+A Cursor / Claude agent skill ships in
+`skills/aso-keyword-research/SKILL.md` (Cursor plugin layout; `skill/` is a
+pointer). Plugin manifest: `.cursor-plugin/plugin.json`.
 
 ## Data sources (all public, no auth)
 
