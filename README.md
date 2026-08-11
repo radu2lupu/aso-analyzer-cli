@@ -195,13 +195,48 @@ quadratic difficulty gate, so difficulty hurts a little at 30 and brutally at
 Everything is JSON on stdout; progress and errors go to stderr. Exit code 0
 on success, 1 on network/rate-limit failure.
 
-An [Agent Skill](https://docs.claude.com/en/docs/agents/skills) ships in
-[`skill/`](skill/SKILL.md). To install it for Claude Code:
+An [Agent Skill](https://cursor.com/docs/skills) ships at
+[`skills/aso-keyword-research/`](skills/aso-keyword-research/SKILL.md). The
+skill drives this CLI — **`aso` must be on your `PATH`** (see
+[Installation](#installation) above).
+
+### Cursor plugin
+
+This repository is a single [Cursor Plugin](https://cursor.com/docs/plugins)
+(manifest at [`.cursor-plugin/plugin.json`](.cursor-plugin/plugin.json)). It
+exposes the ASO keyword-research skill only — there is no MCP server (the
+tool is a local CLI).
+
+**Install locally while developing / before marketplace listing:**
+
+```bash
+# from a clone of this repo (with aso already on PATH)
+mkdir -p ~/.cursor/plugins/local
+ln -s "$PWD" ~/.cursor/plugins/local/aso-analyzer
+# then restart Cursor, or run: Developer: Reload Window
+```
+
+Verify the skill appears under **Customize → Skills**, then ask the agent
+something like "find underserved App Store keywords around meditation".
+
+Validate the plugin layout anytime:
+
+```bash
+python3 scripts/validate-plugin.py
+```
+
+To publish to the [Cursor Marketplace](https://cursor.com/marketplace), submit
+the repository at [cursor.com/marketplace/publish](https://cursor.com/marketplace/publish).
+
+### Claude Code
 
 ```bash
 mkdir -p ~/.claude/skills
-cp -r skill ~/.claude/skills/aso-keyword-research
+cp -r skills/aso-keyword-research ~/.claude/skills/aso-keyword-research
 ```
+
+(The old [`skill/`](skill/SKILL.md) path is a thin pointer to the canonical
+skill above.)
 
 Then ask your agent things like "find underserved App Store keywords around
 meditation" and it will drive the CLI itself.
