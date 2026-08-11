@@ -22,20 +22,31 @@ $ aso research "journal"
 }
 ```
 
-One file, Python 3.10+ standard library only. Nothing to `pip install`.
+Written in Rust. No runtime language dependencies — just the `aso` binary.
 
 ## Installation
+
+Requires a Rust toolchain ([rustup](https://rustup.rs/)).
 
 ```bash
 git clone https://github.com/radu2lupu/aso-analyzer-cli.git
 cd aso-analyzer-cli
-chmod +x aso
-ln -s "$PWD/aso" /usr/local/bin/aso    # or anywhere on your PATH
+cargo install --path .
 aso --version
 ```
 
-That's the whole setup. To uninstall, delete the symlink and the folder, plus
-the response cache at `~/.cache/aso-cli/` if you want a full cleanup.
+`cargo install --path .` puts `aso` (and `validate-plugin`) in `~/.cargo/bin`.
+Ensure that directory is on your `PATH`.
+
+To build without installing:
+
+```bash
+cargo build --release
+./target/release/aso --version
+```
+
+To uninstall: `cargo uninstall aso-cli`, and optionally delete the response
+cache at `~/.cache/aso-cli/`.
 
 ## Commands
 
@@ -193,7 +204,7 @@ quadratic difficulty gate, so difficulty hurts a little at 30 and brutally at
 ## For AI agents
 
 Everything is JSON on stdout; progress and errors go to stderr. Exit code 0
-on success, 1 on network/rate-limit failure.
+on success, 1 on network/rate-limit failure, 130 on interrupt.
 
 An [Agent Skill](https://cursor.com/docs/skills) ships at
 [`skills/aso-keyword-research/`](skills/aso-keyword-research/SKILL.md). The
@@ -222,7 +233,9 @@ something like "find underserved App Store keywords around meditation".
 Validate the plugin layout anytime:
 
 ```bash
-python3 scripts/validate-plugin.py
+cargo run --bin validate-plugin
+# or, after cargo install --path .:
+validate-plugin
 ```
 
 To publish to the [Cursor Marketplace](https://cursor.com/marketplace), submit
@@ -249,6 +262,15 @@ about 90 seconds cold. Every response is cached for 24 hours in
 `~/.cache/aso-cli/` (override with `ASO_CACHE_DIR` / `ASO_CACHE_TTL`), so
 re-runs and overlapping research are instant. `--fresh` bypasses the cache
 when you need today's data.
+
+## Development
+
+```bash
+cargo build
+cargo test
+cargo run --bin aso -- score "journal"
+cargo run --bin validate-plugin
+```
 
 ## License
 

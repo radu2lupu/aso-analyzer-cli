@@ -14,10 +14,9 @@ description: >
 The `aso` CLI scores App Store keywords from public Apple endpoints. All
 commands print one JSON object to stdout; progress goes to stderr.
 
-**Prerequisite:** `aso` must be on `PATH` (Python 3.10+, stdlib only). Install
-from this repository (`chmod +x aso` and symlink into a PATH directory — see
-the README). If it is missing, tell the user how to install it rather than
-inventing scores.
+**Prerequisite:** `aso` must be on `PATH` (Rust binary from this repo). Install
+with `cargo install --path .` from a clone (see the README). If it is missing,
+tell the user how to install it rather than inventing scores.
 
 ## Commands
 

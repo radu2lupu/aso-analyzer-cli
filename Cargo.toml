@@ -1,0 +1,35 @@
+[package]
+name = "aso-cli"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.74" # tested on 1.83+; clap 4.6 needs ~1.85
+description = "App Store keyword research CLI for agents (popularity, difficulty, opportunity)"
+license = "AGPL-3.0"
+repository = "https://github.com/radu2lupu/aso-analyzer-cli"
+readme = "README.md"
+keywords = ["aso", "app-store", "keywords", "ios"]
+categories = ["command-line-utilities"]
+default-run = "aso"
+
+[[bin]]
+name = "aso"
+path = "src/main.rs"
+
+[[bin]]
+name = "validate-plugin"
+path = "src/bin/validate_plugin.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+ctrlc = "3"
+dirs = "5"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+thiserror = "1"
+ureq = { version = "2", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"

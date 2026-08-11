@@ -1,0 +1,18 @@
+//! aso-cli library: Apple App Store keyword scoring from public endpoints.
+
+pub mod apple;
+pub mod cache;
+pub mod commands;
+pub mod http;
+pub mod scoring;
+
+pub use apple::{search_apps, ssr_ranking, suggestions, App};
+pub use commands::{
+    analyze_keyword, cmd_rank, cmd_research, cmd_score, cmd_search, cmd_suggest, AnalyzeOptions,
+};
+pub use http::{HttpClient, HttpError};
+pub use scoring::{
+    classify, difficulty_score, opportunity_score, popularity_score, DifficultyBreakdown,
+};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
