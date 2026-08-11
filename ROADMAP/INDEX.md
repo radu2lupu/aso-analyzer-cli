@@ -1,6 +1,6 @@
 # Roadmap
 
-Current state: v0.1.0, initial open-source release. Five commands
+Current state: v0.2.0, Rust rewrite (zero Python). Five commands
 (research, score, rank, suggest, search) working against public Apple
 endpoints. No backlog commitments; items below are candidates, unordered.
 
@@ -17,4 +17,4 @@ endpoints. No backlog commitments; items below are candidates, unordered.
 - **Google Play support.** Same workflow against Play Store public data.
 - **CSV output.** Alternative output format for spreadsheet workflows.
 
-history: CH-0001
+history: CH-0001, CH-0003

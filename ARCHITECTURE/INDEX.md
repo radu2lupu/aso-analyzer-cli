@@ -5,12 +5,19 @@ this file documents the implementation details the README intentionally omits.
 
 ## Shape
 
-One executable file, `aso`, Python 3.10+ standard library only. No package,
-no dependencies, no install step beyond a symlink. Five subcommands
-(`research`, `score`, `rank`, `suggest`, `search`) dispatch via argparse
-`set_defaults(fn=...)`. All results are a single JSON object on stdout;
-progress and errors go to stderr. Exit 0 on success, 1 on network/HTTP
-failure, 130 on interrupt.
+Rust Cargo package (`aso-cli`) at the repo root. Two binaries:
+
+- `aso` — the App Store keyword research CLI (`src/main.rs` + library modules)
+- `validate-plugin` — Cursor plugin manifest / skill frontmatter checker
+  (`src/bin/validate_plugin.rs`)
+
+Library modules: `http` + `cache` (HTTP with disk cache and rate spacing),
+`apple` (iTunes search, autosuggest, SSR ranking), `scoring` (popularity /
+difficulty / opportunity / classify), `commands` (subcommand orchestration).
+
+Five subcommands (`research`, `score`, `rank`, `suggest`, `search`) via clap.
+All results are a single JSON object on stdout; progress and errors go to
+stderr. Exit 0 on success, 1 on network/HTTP failure, 130 on interrupt.
 
 A Cursor / Claude agent skill ships in
 `skills/aso-keyword-research/SKILL.md` (Cursor plugin layout; `skill/` is a
@@ -25,25 +32,27 @@ pointer). Plugin manifest: `.cursor-plugin/plugin.json`.
 | App Store web search SSR | `https://apps.apple.com/{cc}/iphone/search` | 1.5s | true ranking order for `rank` (parsed from the `<script id="serialized-server-data">` embedded JSON: shelf lockup `adamId`s, then `nextPage.results`) |
 
 Storefront ids for the autosuggest header are a hardcoded 27-country table
-(`STOREFRONTS`); unknown countries fall back to the US storefront for
+(`storefront_id`); unknown countries fall back to the US storefront for
 suggestions only. The iTunes API ordering does NOT mirror device search
 ranking; the SSR page does, which is why `rank` scrapes the web page.
 
 ### HTTP layer
 
-`_http_get(url, family, headers)`: per-URL 24h file cache in
-`~/.cache/aso-cli/` (sha256(url).json; `ASO_CACHE_DIR` / `ASO_CACHE_TTL`
-env overrides; `--fresh` bypasses reads but still writes), per-family
-rate-limit spacing (`_RATE`), and 3 attempts with retry on 429/500/502/503
-(10s for 429, exponential 1s/2s otherwise) and on URLError/timeout.
+`HttpClient::get(url, family, headers)`: per-URL 24h file cache in
+`~/.cache/aso-cli/` (sha256(url).json containing a JSON-encoded response
+string; `ASO_CACHE_DIR` / `ASO_CACHE_TTL` env overrides; `--fresh` bypasses
+reads but still writes), per-family rate-limit spacing, and 3 attempts with
+retry on 429/500/502/503 (10s for 429, exponential 1s/2s otherwise) and on
+transport/timeout errors. Implemented with `ureq` (blocking).
 
 ## Scoring model
 
 Independent reimplementation of the open RespectASO methodology
 (AGPL-3.0; this project is AGPL-3.0 as well). All scores are computed from
-the iTunes search results for the keyword (default 25 apps).
+the iTunes search results for the keyword (default 25 apps). Logic lives in
+`src/scoring.rs` and is covered by unit tests that do not hit the network.
 
-`_log_interp(value, bands, ceiling)` is the shared calibration primitive:
+`log_interp(value, bands, ceiling)` is the shared calibration primitive:
 smooth log interpolation between (threshold, score) points, linear below
 the first band, ceiling above the last.
 
@@ -64,7 +73,7 @@ Corrections: ratio signals (3 and 6) are dampened linearly below n=10
 samples; a backfill-awareness relevance factor (mean title evidence * 2.6,
 clamped 0.3-1.0) scales signals 1, 2, and 4. Floor 5, cap 100.
 
-Title evidence (`_title_evidence`) is a match hierarchy: exact phrase =
+Title evidence (`title_evidence`) is a match hierarchy: exact phrase =
 1.0, all words any order = 0.85 + 0.15 * proximity, partial = up to 0.5
 by token overlap.
 
@@ -94,7 +103,7 @@ terms:
   raw score by title-match ratio when matches exceed 20%.
 - `backfill_discount`: additionally, if title-match ratio < 0.2, multiply
   by a discount built from the match ratio and leader strength.
-- Brand detection (`_is_brand`): all keyword tokens appear in the #1
+- Brand detection (`is_brand`): all keyword tokens appear in the #1
   app's seller name, and either the leader has >=1k ratings or the
   surrounding independent field is strong (median >=10k). Exposed as
   `is_brand_keyword`; brand keywords are exempt from the weak-leader cap.
@@ -102,7 +111,7 @@ terms:
 ### Opportunity (0-100) and classification
 
 Popularity maps to estimated US daily searches through the 20-point
-`_POP_TO_SEARCHES` table (5→1 … 100→32,000, piecewise linear). Opportunity
+`POP_TO_SEARCHES` table (5→1 … 100→32,000, piecewise linear). Opportunity
 = log-normalized searches (`log10(1+s)/log10(1+32000)`) x quadratic
 difficulty gate (`1 - (d/100)^2`) x 100: difficulty hurts a little at 30
 and brutally at 80.
@@ -114,7 +123,7 @@ Moderate.
 
 ### Autosuggest confidence cross-check
 
-`_autosuggest_signal()`: type the full keyword into autosuggest. Exact
+`autosuggest_signal()`: type the full keyword into autosuggest. Exact
 term present → `high` (plus 1-based `autosuggest_rank`); all words present
 in some suggestion → `medium`; neither → `low`; endpoint failure →
 `unknown`. `low` means popularity may be backfill-inflated: trust
@@ -136,4 +145,4 @@ difficulty, distrust popularity.
 - Absolute values throughout are estimates; relative ordering is the
   reliable signal.
 
-history: CH-0001
+history: CH-0001, CH-0003
