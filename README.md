@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="ASO Analyzer" width="180" />
+</p>
+
 # aso-analyzer-cli
 
 **App Store keyword research from your terminal. No accounts, no API keys, no paid services.**
