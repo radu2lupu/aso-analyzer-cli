@@ -18,6 +18,8 @@ fn rate_for(family: &str) -> f64 {
         "search" => 3.0,
         "hints" => 1.0,
         "ssr" => 1.5,
+        "ads" => 1.0,
+        "oauth" => 0.5,
         _ => 1.0,
     }
 }
@@ -30,6 +32,8 @@ pub enum HttpError {
     Network(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Other(String),
 }
 
 pub struct HttpClient {
@@ -58,8 +62,45 @@ impl HttpClient {
 
     /// GET with caching, rate-limit spacing, and retry on 5xx/429.
     pub fn get(&self, url: &str, family: &str, headers: &[(&str, &str)]) -> Result<String, HttpError> {
-        if let Some(cached) = self.cache.get(url) {
-            return Ok(cached);
+        self.exchange("GET", url, family, headers, None, true)
+    }
+
+    /// POST with caching (key is method + url + body), rate-limit spacing, and retry.
+    pub fn post(
+        &self,
+        url: &str,
+        family: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<String, HttpError> {
+        self.exchange("POST", url, family, headers, Some(body), true)
+    }
+
+    /// POST that never reads or writes the disk cache (OAuth tokens, one-off auth).
+    pub fn post_no_cache(
+        &self,
+        url: &str,
+        family: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<String, HttpError> {
+        self.exchange("POST", url, family, headers, Some(body), false)
+    }
+
+    fn exchange(
+        &self,
+        method: &str,
+        url: &str,
+        family: &str,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+        use_cache: bool,
+    ) -> Result<String, HttpError> {
+        let cache_key = cache_key(method, url, body);
+        if use_cache {
+            if let Some(cached) = self.cache.get(&cache_key) {
+                return Ok(cached);
+            }
         }
 
         let mut last_err: Option<HttpError> = None;
@@ -75,21 +116,38 @@ impl HttpClient {
                 }
             }
 
-            let mut req = self.agent.get(url);
-            for (k, v) in headers {
-                req = req.set(k, v);
-            }
+            let result = match method {
+                "POST" => {
+                    let mut req = self.agent.post(url);
+                    for (k, v) in headers {
+                        req = req.set(k, v);
+                    }
+                    match body {
+                        Some(b) => req.send_string(b),
+                        None => req.call(),
+                    }
+                }
+                _ => {
+                    let mut req = self.agent.get(url);
+                    for (k, v) in headers {
+                        req = req.set(k, v);
+                    }
+                    req.call()
+                }
+            };
 
-            match req.call() {
+            match result {
                 Ok(resp) => {
-                    let body = resp
+                    let resp_body = resp
                         .into_string()
                         .map_err(|e| HttpError::Network(e.to_string()))?;
                     if let Ok(mut last) = self.last_request.lock() {
                         last.insert(family.to_string(), Instant::now());
                     }
-                    let _ = self.cache.put(url, &body);
-                    return Ok(body);
+                    if use_cache {
+                        let _ = self.cache.put(&cache_key, &resp_body);
+                    }
+                    return Ok(resp_body);
                 }
                 Err(ureq::Error::Status(code, resp)) => {
                     if let Ok(mut last) = self.last_request.lock() {
@@ -125,5 +183,14 @@ impl HttpClient {
             }
         }
         Err(last_err.unwrap_or_else(|| HttpError::Network("unknown".into())))
+    }
+}
+
+fn cache_key(method: &str, url: &str, body: Option<&str>) -> String {
+    // Keep GET keys as the bare URL so existing ~/.cache/aso-cli/ entries still hit.
+    if method == "GET" || body.is_none() {
+        url.to_string()
+    } else {
+        format!("{method}\n{url}\n{}", body.unwrap_or(""))
     }
 }

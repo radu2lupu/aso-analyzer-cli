@@ -4,13 +4,15 @@
 
 # aso-analyzer-cli
 
-**App Store keyword research from your terminal. No accounts, no API keys, no paid services.**
+**App Store keyword research from your terminal. No accounts required.** Optional Apple Ads Platform API credentials unlock official search-term popularity; without them, `aso` keeps the derived 5–100 score.
 
 `aso` tells you which App Store keywords are worth targeting: how much search
 demand a keyword has (**popularity**), how hard it is to rank for
 (**difficulty**), and whether the trade-off is worth it (**opportunity**).
-It works entirely from public Apple endpoints, outputs JSON, and is built to
-be driven by AI agents as well as humans.
+It works from public Apple endpoints with zero config, outputs JSON, and is
+built to be driven by AI agents as well as humans. When Apple Ads credentials
+are present, `research` and `score` prefer Apple's official search-term
+popularity for terms that appear in the Platform API report.
 
 ```console
 $ aso research "journal"
@@ -19,8 +21,9 @@ $ aso research "journal"
 {
   "seed": "journal",
   "underserved": [
-    { "keyword": "journal prompts", "popularity": 40, "difficulty": 18,
-      "opportunity": 42, "classification": "Sweet Spot", "popularity_confidence": "high" }
+    { "keyword": "journal prompts", "popularity": 40, "popularity_source": "derived",
+      "difficulty": 18, "opportunity": 42, "classification": "Sweet Spot",
+      "popularity_confidence": "high" }
   ],
   "all": [ "...every scored candidate, sorted by opportunity..." ]
 }
@@ -77,6 +80,7 @@ with their rating counts — useful for judging a field with your own eyes.
 ```bash
 aso score "habit tracker" "mood diary" "sleep journal"
 aso score "recipe organizer" --apps
+aso --genre PRODUCTIVITY score "habit tracker"   # pin the Ads report genre
 ```
 
 ### `aso rank <app_id> "<keyword>" [...]` — measure where an app actually ranks
@@ -101,6 +105,22 @@ autosuggest, real users aren't typing it.
 aso suggest "meal pl"
 ```
 
+### `aso popularity "<term>" [...]` — official Apple Ads scores
+
+Prints Apple's search-term popularity from the **Apple Ads Platform API v1**
+report (`POST /v1/insights/apps/search-term-popularity/query`). This command
+**requires** Ads API credentials (see [Apple Ads credentials](#apple-ads-credentials-optional)).
+`research` and `score` do not.
+
+This is a genre + country report of Apple's top terms (weekly or monthly),
+not a query-any-keyword lookup. Terms that are not in the report come back
+with `popularity: null` and a note — `aso` will not invent a score.
+
+```bash
+aso popularity "task manager" "to do list"
+aso --genre PRODUCTIVITY --country us popularity "journal"
+```
+
 ### `aso search "<term>"` — raw competitor data
 
 The apps competing for a term with ratings, stars, release dates, and
@@ -114,12 +134,14 @@ aso search "pantry tracker" --limit 25
 
 | Field | Range | Meaning |
 |---|---|---|
-| `popularity` | 5–100 | Estimated search demand. **Relative ordering is reliable; absolute values are estimates.** Nobody outside Apple has real per-keyword search counts — every ASO vendor ships estimates. |
+| `popularity` | 5–100 (derived) or 1–100 (Apple) | Search demand used for opportunity. Derived from public iTunes data, **or** Apple's `searchPopularity1to100` when Ads credentials are set and the term appears in the Platform API report. |
+| `popularity_source` | `apple` / `derived` | Where `popularity` came from. |
+| `apple_search_popularity` | 1–100 or null | Official Apple 1–100 score when present. Extra Apple fields (`apple_search_popularity_1_to_5`, `apple_search_popularity_in_genre`, `apple_rank_in_genre`, `apple_genre`, `apple_report_period`) are included on Apple hits. |
 | `difficulty` | 1–100 | How hard it is to rank top-10 **if you target the exact phrase** in your title/subtitle. Under 30 is easy, 30–50 doable for a small app, 50–65 needs real traction, over 65 is dominated by established players. |
 | `opportunity` | 0–100 | Popularity gated by difficulty. **Sort by this.** High popularity is worthless behind difficulty 80; this number encodes the trade-off. |
 | `classification` | label | `Sweet Spot` (high demand, low competition — the target), `Hidden Gem` (modest demand, minimal competition), `Good Target`, `Moderate`, `High Competition`, `Low Volume`, `Avoid`. |
 | `est_daily_searches` | count | Popularity mapped to a rough US-storefront daily-search figure. Treat as an index, not a measurement — and only compare within one storefront. |
-| `popularity_confidence` | high/medium/low | Cross-check against Apple autosuggest. `high` = the exact term appears in autosuggest, so real users type it. `low` = popularity may be inflated by Apple backfilling results with big apps from broader terms — trust the difficulty number, distrust the popularity number. |
+| `popularity_confidence` | high/medium/low | `high` when `popularity_source` is `apple`, or when the exact term appears in autosuggest. `low` = derived popularity may be inflated by Apple backfilling results with big apps from broader terms — trust the difficulty number, distrust the popularity number. |
 | `autosuggest_rank` | 1–n or null | Position of the exact term in Apple's suggestions when typed in full. |
 
 `difficulty_breakdown` exposes the seven sub-scores (rating volume, review
@@ -146,29 +168,33 @@ worth a slot in your keyword field, not your title.
 
 There are two ways ASO tools get these numbers:
 
-1. **Apple Search Ads.** Commercial tools (Astro, Appfigures, Sensor Tower
-   and friends) read the per-keyword "Search Popularity" integer (5–100) from
-   the Apple Search Ads backend, which requires an ASA account. That metric
-   is a relative ad-bidding signal, not search volume, and it has failed
-   structurally: in October 2025 Apple silently collapsed 77% of US keywords
-   to the floor value of 5. If a tool shows you popularity 5 for a keyword
-   that autosuggest demonstrably completes, you're looking at the artifact.
+1. **Apple Ads (official).** The rearchitected **Apple Ads Platform API v1**
+   (preview: [July 2026 guide](https://ads.apple.com/adsdam/app-store/us/en_us/documents/api-preview-guide.pdf);
+   Campaign Management API v5 sunsets 2027-01-26) exposes a dedicated
+   **Search Term Popularity** report. This is **not** the old v5
+   `/keywords/targeting` Search Ads Popularity (SAP) integer that collapsed
+   in October 2025 (most US keywords pinned to 5). `aso` never calls that
+   v5 targeting endpoint.
 
 2. **Derived scores from public data.** Estimate demand and competition from
    what public search results reveal: who ranks for a term, how many ratings
    they have, how many titles target it, how old and diverse the field is.
 
-`aso` implements approach 2, following the scoring methodology published by
-the open-source [RespectASO](https://github.com/respectlytics/respectaso)
-project (this is an independent reimplementation, with thanks).
+`aso` implements approach 2 by default (no accounts), following the scoring
+methodology published by the open-source
+[RespectASO](https://github.com/respectlytics/respectaso) project (this is an
+independent reimplementation, with thanks). When Platform API credentials
+are present, approach 1 is used **for terms that appear in the report**;
+everything else stays on the derived score.
 
-**Data sources (all public, no auth):**
+**Data sources:**
 
-| Endpoint | Used for |
-|---|---|
-| `itunes.apple.com/search` | competitor data per keyword |
-| App Store autosuggest (`MZSearchHints` + storefront header) | keyword expansion + the confidence cross-check |
-| `apps.apple.com/{cc}/iphone/search` embedded JSON | true ranking order for `rank` |
+| Endpoint | Auth | Used for |
+|---|---|---|
+| `itunes.apple.com/search` | none | competitor data per keyword |
+| App Store autosuggest (`MZSearchHints` + storefront header) | none | keyword expansion + the confidence cross-check |
+| `apps.apple.com/{cc}/iphone/search` embedded JSON | none | true ranking order for `rank` |
+| `POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query` | optional Apple Ads OAuth2 | official search-term popularity when the term is in Apple's genre/country report |
 
 **Popularity (5–100)** is built from six signals: result count, leader
 strength (log-scaled ratings of the strongest top-half app), title-match
@@ -186,12 +212,76 @@ brand-keyword detection.
 
 **Opportunity (0–100)** is log-normalized estimated demand multiplied by a
 quadratic difficulty gate, so difficulty hurts a little at 30 and brutally at
-80.
+80. When `popularity_source` is `apple`, opportunity and classification use
+Apple's 1–100 score.
+
+## Apple Ads credentials (optional)
+
+`research` and `score` never require an account. If these environment
+variables are set, `aso` fetches the Platform API Search Term Popularity
+report for the keyword's genre (inferred from iTunes results, or `--genre`)
+and country, then looks the term up. Misses stay on the derived score.
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `APPLE_ADS_CLIENT_ID` | yes | Client ID shown after you upload a public key |
+| `APPLE_ADS_TEAM_ID` | yes | Team ID from the same screen |
+| `APPLE_ADS_KEY_ID` | yes | Key ID from the same screen |
+| `APPLE_ADS_PRIVATE_KEY` | yes* | PEM contents of the `.p8` private key, or a path to that file |
+| `APPLE_ADS_PRIVATE_KEY_PATH` | yes* | Path to the `.p8` (used if `APPLE_ADS_PRIVATE_KEY` is unset) |
+| `APPLE_ADS_AD_ACCOUNT_ID` | yes* | Platform API ad account id (`X-AP-Context: adAccountId=…`) |
+| `APPLE_ADS_ORG_ID` | yes* | Accepted as a fallback; in the Platform API, v5 `orgId` **is** `adAccountId` |
+
+\* One of `APPLE_ADS_PRIVATE_KEY` / `APPLE_ADS_PRIVATE_KEY_PATH`, and one of
+`APPLE_ADS_AD_ACCOUNT_ID` / `APPLE_ADS_ORG_ID`.
+
+**Create an API key** (same flow as Campaign Management API v5 — the Platform
+API preview states authentication is unchanged):
+
+1. Sign in to [Apple Ads](https://ads.apple.com) with a user that has the API
+   role (invite one under **User Management** if needed).
+2. Generate an ES256 / P-256 key pair on your machine (PKCS#8 `.p8`).
+3. Sign in as that API user → **Account Settings → API** → paste the public
+   key → **Generate API Client**.
+4. Copy Client ID, Team ID, and Key ID. Keep the private `.p8` off git and
+   out of chat logs.
+
+Auth is OAuth2 client-credentials: `aso` signs an ES256 JWT and exchanges it
+at `https://appleid.apple.com/auth/oauth2/token` (`scope=searchadsorg`), then
+calls the Platform API with `Authorization: Bearer …` and
+`X-AP-Context: adAccountId=…`. Tokens are process-local (1 hour). Report
+responses use the same `~/.cache/aso-cli/` disk cache as other Apple calls.
+
+**What the report is.** Apple's documented endpoint is a **top-terms report
+for a genre + country**, with weekly (`WEEKLY_SUN_SAT`) or monthly
+granularity. Response fields mapped by `aso`:
+
+| Apple field | `aso` JSON |
+|---|---|
+| `searchPopularity1to100` | `popularity` (when source is apple) and `apple_search_popularity` |
+| `searchPopularity1to5` | `apple_search_popularity_1_to_5` |
+| `searchPopularityInGenre` | `apple_search_popularity_in_genre` |
+| `rankInGenre` | `apple_rank_in_genre` |
+| `genre` / `week` (or `month`) | `apple_genre` / `apple_report_period` |
+
+There is no query-any-keyword popularity method in the July 2026 preview.
+Long-tail terms that are not in the report keep `popularity_source: "derived"`.
+
+**Live endpoint as of 2026-08-15.**
+`POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query`
+returns HTTP 401 without credentials (the route exists; it is not a 404).
+Unauthenticated errors still use the v5 `{data, error.errors[]}` envelope;
+success payloads follow the preview `{result: {rows: […]}}` shape. `aso`
+parses both. If Apple later 404s the path, `research` / `score` fall back to
+derived scores and `aso popularity` prints the HTTP error.
+
+Do not scrape `app-ads.apple.com` cookies. Official API + credentials only.
 
 ## Honest limitations
 
-- **Estimates, not measurements.** Use the scores to order keywords and make
-  targeting decisions, not to forecast downloads.
+- **Estimates, not measurements** (derived mode). Use the scores to order
+  keywords and make targeting decisions, not to forecast downloads. Official
+  Apple scores are still a relative popularity index, not raw search counts.
 - **Compound keywords with a giant head term** ("recipe X", "photo X") can
   read 10–15 popularity points hot, because the big apps Apple backfills
   into results partially count as demand evidence. The
@@ -204,6 +294,9 @@ quadratic difficulty gate, so difficulty hurts a little at 30 and brutally at
 - **Cross-country comparisons:** popularity is calibrated within a
   storefront. Compare keywords inside one country, not a keyword across
   countries.
+- **Apple Ads report coverage.** The Platform API search-term popularity
+  endpoint is Apple's top-term list per genre/country, not query-any-keyword.
+  Terms missing from the report keep the derived score.
 
 ## For AI agents
 

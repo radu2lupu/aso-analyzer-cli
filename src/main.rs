@@ -2,7 +2,9 @@
 //!
 //! Popularity, difficulty, and opportunity scores for App Store keywords,
 //! computed from public Apple endpoints (iTunes Search API, App Store
-//! autosuggest, App Store web search SSR). No accounts, no API keys.
+//! autosuggest, App Store web search SSR). No accounts, no API keys required.
+//! When Apple Ads Platform API credentials are present, official search-term
+//! popularity is used when the term appears in Apple's genre report.
 //!
 //! All output is JSON (one object) on stdout; progress goes to stderr.
 
@@ -13,30 +15,37 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 
+use aso_cli::ads::{AdsClient, AdsCredentials};
 use aso_cli::cache::Cache;
-use aso_cli::commands::{cmd_rank, cmd_research, cmd_score, cmd_search, cmd_suggest};
+use aso_cli::commands::{
+    cmd_popularity, cmd_rank, cmd_research, cmd_score, cmd_search, cmd_suggest,
+};
 use aso_cli::http::{HttpClient, HttpError};
 
 const INTERPRETATION: &str = "\
 how to read the numbers:
-  popularity   5-100   estimated search demand. relative ordering is reliable;
-                       absolute values are estimates (nobody outside Apple has
-                       real per-keyword search counts).
+  popularity   5-100   search demand used for opportunity. derived from public
+                       iTunes data unless Apple Ads credentials are set and the
+                       term appears in the Platform API search-term popularity
+                       report (then this is Apple's searchPopularity1to100).
+  popularity_source    \"apple\" (official Platform API) or \"derived\" (no-key).
+  apple_search_popularity  Apple's 1-100 score when present; null otherwise.
   difficulty   1-100   how hard it is to rank top-10 if you target the exact
                        phrase in your title/subtitle. <30 easy, 30-50 doable,
                        50-65 needs traction, >65 dominated by established apps.
   opportunity  0-100   popularity gated by difficulty. sort by this.
   classification       Sweet Spot / Hidden Gem / Good Target = worth targeting.
                        High Competition / Low Volume / Avoid = skip.
-  popularity_confidence  high = the term appears in Apple's own autosuggest
-                       (real users type it). low = popularity may be inflated
-                       by Apple backfilling results with big apps from broader
-                       terms; trust difficulty, distrust popularity.
+  popularity_confidence  high = official Apple score, or the term appears in
+                       Apple's own autosuggest (real users type it). low =
+                       derived popularity may be inflated by Apple backfilling
+                       results; trust difficulty, distrust popularity.
 
 typical workflow:
   aso research \"your niche\"            find candidate keywords, sorted
   aso score \"kw1\" \"kw2\" --apps         deep-dive finalists, see competitors
   aso rank <app_id> \"kw1\" \"kw2\"        baseline your current ranks
+  aso popularity \"kw1\" \"kw2\"           official Apple scores (Ads creds required)
   (ship metadata, wait for reindex, re-run rank to measure)
 ";
 
@@ -47,7 +56,8 @@ typical workflow:
     version = env!("CARGO_PKG_VERSION"),
     about = "App Store keyword research from public Apple endpoints: \
              popularity, difficulty, and opportunity scores per keyword. \
-             No accounts, no API keys. JSON on stdout, progress on stderr.",
+             No accounts required; optional Apple Ads Platform API credentials \
+             supply official search-term popularity. JSON on stdout, progress on stderr.",
     after_help = INTERPRETATION,
     propagate_version = true
 )]
@@ -59,6 +69,11 @@ struct Cli {
     /// Bypass the 24h response cache and refetch
     #[arg(long, global = true)]
     fresh: bool,
+
+    /// App Store genre for Apple Ads search-term popularity (e.g. PRODUCTIVITY).
+    /// When omitted, inferred from iTunes search results for the keyword.
+    #[arg(long, global = true)]
+    genre: Option<String>,
 
     #[command(subcommand)]
     command: Command,
@@ -98,6 +113,8 @@ enum Command {
         app_id: i64,
         keywords: Vec<String>,
     },
+    /// Official Apple Ads search-term popularity (requires Ads API credentials)
+    Popularity { terms: Vec<String> },
 }
 
 fn main() -> ExitCode {
@@ -118,8 +135,30 @@ fn main() -> ExitCode {
     ) || matches!(
         &cli.command,
         Command::Rank { keywords, .. } if keywords.is_empty()
+    ) || matches!(
+        &cli.command,
+        Command::Popularity { terms } if terms.is_empty()
     ) {
         eprintln!("aso: at least one keyword is required");
+        return ExitCode::from(2);
+    }
+
+    if matches!(cli.command, Command::Popularity { .. }) && AdsCredentials::from_env().is_none() {
+        match AdsCredentials::from_env_strict() {
+            Err(e) => {
+                eprintln!("aso: {e}");
+                eprintln!(
+                    "aso: `popularity` needs Apple Ads Platform API credentials.\n\
+                     aso: create an API key in Apple Ads → Account Settings → API,\n\
+                     aso: then set APPLE_ADS_CLIENT_ID, APPLE_ADS_TEAM_ID,\n\
+                     aso: APPLE_ADS_KEY_ID, APPLE_ADS_PRIVATE_KEY (or\n\
+                     aso: APPLE_ADS_PRIVATE_KEY_PATH to a .p8), and\n\
+                     aso: APPLE_ADS_AD_ACCOUNT_ID (or APPLE_ADS_ORG_ID).\n\
+                     aso: research/score still work without credentials."
+                );
+            }
+            Ok(_) => {}
+        }
         return ExitCode::from(2);
     }
 
@@ -162,23 +201,36 @@ fn main() -> ExitCode {
             eprintln!("aso: network error: {e}");
             ExitCode::from(1)
         }
+        Err(HttpError::Other(msg)) => {
+            eprintln!("aso: {msg}");
+            ExitCode::from(1)
+        }
     }
 }
 
 fn run(client: &HttpClient, cli: &Cli) -> Result<Value, HttpError> {
+    let ads = AdsClient::from_env();
+    let ads_ref = ads.as_ref();
+    let genre = cli.genre.as_deref();
     match &cli.command {
         Command::Score { keywords, apps } => {
-            cmd_score(client, keywords, &cli.country, *apps)
+            cmd_score(client, ads_ref, keywords, &cli.country, *apps, genre)
         }
         Command::Suggest { term } => cmd_suggest(client, term, &cli.country),
         Command::Search { term, limit } => {
             cmd_search(client, term, &cli.country, *limit)
         }
         Command::Research { seed, limit, deep } => {
-            cmd_research(client, seed, &cli.country, *limit, *deep)
+            cmd_research(client, ads_ref, seed, &cli.country, *limit, *deep, genre)
         }
         Command::Rank { app_id, keywords } => {
             cmd_rank(client, *app_id, keywords, &cli.country)
+        }
+        Command::Popularity { terms } => {
+            let ads = ads.ok_or_else(|| {
+                HttpError::Other("Apple Ads credentials are required for `popularity`".into())
+            })?;
+            cmd_popularity(client, &ads, terms, &cli.country, genre)
         }
     }
 }

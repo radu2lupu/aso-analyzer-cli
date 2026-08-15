@@ -12,10 +12,12 @@ Rust Cargo package (`aso-cli`) at the repo root. Two binaries:
   (`src/bin/validate_plugin.rs`)
 
 Library modules: `http` + `cache` (HTTP with disk cache and rate spacing),
-`apple` (iTunes search, autosuggest, SSR ranking), `scoring` (popularity /
+`apple` (iTunes search, autosuggest, SSR ranking), `ads` (optional Apple Ads
+Platform API v1 auth + search-term popularity report), `scoring` (popularity /
 difficulty / opportunity / classify), `commands` (subcommand orchestration).
 
-Five subcommands (`research`, `score`, `rank`, `suggest`, `search`) via clap.
+Six subcommands (`research`, `score`, `rank`, `suggest`, `search`,
+`popularity`) via clap.
 All results are a single JSON object on stdout; progress and errors go to
 stderr. Exit 0 on success, 1 on network/HTTP failure, 130 on interrupt.
 
@@ -30,6 +32,7 @@ pointer). Plugin manifest: `.cursor-plugin/plugin.json`.
 | iTunes Search API | `https://itunes.apple.com/search` (`entity=software&media=software`) | 3.0s | competitor landscape per keyword: ratings, stars, release dates, sellers |
 | App Store autosuggest | `https://search.itunes.apple.com/WebObjects/MZSearchHints.woa/wa/hints` with `X-Apple-Store-Front: {id}-1,29` header | 1.0s | keyword expansion (`research`, `suggest`) and the popularity-confidence cross-check |
 | App Store web search SSR | `https://apps.apple.com/{cc}/iphone/search` | 1.5s | true ranking order for `rank` (parsed from the `<script id="serialized-server-data">` embedded JSON: shelf lockup `adamId`s, then `nextPage.results`) |
+| Apple Ads Platform API v1 (optional) | `POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query` | 1.0s | official search-term popularity for terms in Apple's genre/country report. OAuth2 token at `https://appleid.apple.com/auth/oauth2/token` (0.5s). Auth unchanged from v5 (ES256 JWT client secret); `X-AP-Context: adAccountId=`. Not the collapsed v5 `/keywords/targeting` SAP. |
 
 Storefront ids for the autosuggest header are a hardcoded 27-country table
 (`storefront_id`); unknown countries fall back to the US storefront for
@@ -38,12 +41,23 @@ ranking; the SSR page does, which is why `rank` scrapes the web page.
 
 ### HTTP layer
 
-`HttpClient::get(url, family, headers)`: per-URL 24h file cache in
+`HttpClient::get` / `post` / `post_no_cache`: 24h file cache in
 `~/.cache/aso-cli/` (sha256(url).json containing a JSON-encoded response
 string; `ASO_CACHE_DIR` / `ASO_CACHE_TTL` env overrides; `--fresh` bypasses
-reads but still writes), per-family rate-limit spacing, and 3 attempts with
+reads but still writes; POST keys are `POST\n{url}\n{body}`; OAuth uses
+`post_no_cache`), per-family rate-limit spacing, and 3 attempts with
 retry on 429/500/502/503 (10s for 429, exponential 1s/2s otherwise) and on
 transport/timeout errors. Implemented with `ureq` (blocking).
+
+### Optional Apple Ads popularity
+
+`AdsClient` (`src/ads.rs`) is constructed only when
+`AdsCredentials::from_env()` succeeds. `analyze_keyword` always computes the
+derived score, then looks the term up in the cached genre report. Apple's
+`searchPopularity1to100` wins when present (`popularity_source: "apple"`,
+confidence `high`); otherwise the derived score is kept. `aso popularity`
+errors if credentials are missing and does not invent scores for terms
+absent from the report.
 
 ## Scoring model
 
@@ -143,6 +157,7 @@ difficulty, distrust popularity.
   are not meaningful. `est_daily_searches` is a US-baseline index, not a
   measurement.
 - Absolute values throughout are estimates; relative ordering is the
-  reliable signal.
+  reliable signal. Official Apple scores replace the derived popularity
+  when the term is in the Platform API report.
 
-history: CH-0001, CH-0003
+history: CH-0001, CH-0003, CH-0005
