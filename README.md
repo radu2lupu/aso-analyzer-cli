@@ -80,7 +80,7 @@ with their rating counts — useful for judging a field with your own eyes.
 ```bash
 aso score "habit tracker" "mood diary" "sleep journal"
 aso score "recipe organizer" --apps
-aso --genre PRODUCTIVITY score "habit tracker"   # pin the Ads report genre
+aso --genre FOOD_DRINK score "habit tracker"   # pin the Ads report genre
 ```
 
 ### `aso rank <app_id> "<keyword>" [...]` — measure where an app actually ranks
@@ -118,7 +118,7 @@ with `popularity: null` and a note — `aso` will not invent a score.
 
 ```bash
 aso popularity "task manager" "to do list"
-aso --genre PRODUCTIVITY --country us popularity "journal"
+aso --genre PRODUCTIVITY_UTILITIES --country us popularity "journal"
 ```
 
 ### `aso search "<term>"` — raw competitor data
@@ -267,13 +267,15 @@ granularity. Response fields mapped by `aso`:
 There is no query-any-keyword popularity method in the July 2026 preview.
 Long-tail terms that are not in the report keep `popularity_source: "derived"`.
 
-**Live endpoint as of 2026-08-15.**
-`POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query`
-returns HTTP 401 without credentials (the route exists; it is not a 404).
-Unauthenticated errors still use the v5 `{data, error.errors[]}` envelope;
-success payloads follow the preview `{result: {rows: […]}}` shape. `aso`
-parses both. If Apple later 404s the path, `research` / `score` fall back to
-derived scores and `aso popularity` prints the HTTP error.
+**Live contract as of 2026-08-22.** Authenticated calls succeed. Two
+corrections vs the July 2026 preview: omit `sorting` (`sorting.order` is
+rejected — `Unrecognized property 'order'`), and use the live genre
+allow-list (`FOOD_DRINK`, `HEALTH_FITNESS`, `PRODUCTIVITY_UTILITIES`,
+`NEW_PUBLICATION`, `PHOTO_VIDEO`, …). App Store names are mapped
+(`Food & Drink` → `FOOD_DRINK`, `Productivity`/`Utilities` →
+`PRODUCTIVITY_UTILITIES`). If Apple later 404s the path, `research` /
+`score` fall back to derived scores and `aso popularity` prints the HTTP
+error.
 
 Do not scrape `app-ads.apple.com` cookies. Official API + credentials only.
 

@@ -31,8 +31,8 @@ tell the user how to install it rather than inventing scores.
 
 Global flags: `--country <cc>` (two-letter storefront, default us; use local
 language for non-English storefronts, e.g. `--country de research "rezept"`),
-`--fresh` (bypass the 24h cache), `--genre PRODUCTIVITY` (pin the Apple Ads
-search-term popularity report genre).
+`--fresh` (bypass the 24h cache), `--genre FOOD_DRINK` (pin the Apple Ads
+search-term popularity report genre; App Store names are mapped).
 
 Optional Apple Ads Platform API credentials (`APPLE_ADS_CLIENT_ID`,
 `APPLE_ADS_TEAM_ID`, `APPLE_ADS_KEY_ID`, `APPLE_ADS_PRIVATE_KEY` or

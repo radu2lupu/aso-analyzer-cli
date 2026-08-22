@@ -478,7 +478,26 @@ pub fn normalize_term(term: &str) -> String {
         .to_ascii_lowercase()
 }
 
-pub fn normalize_genre(s: &str) -> String {
+/// Live Platform API genre allow-list (probed 2026-08-22).
+pub const PLATFORM_GENRES: &[&str] = &[
+    "BUSINESS",
+    "EDUCATION",
+    "ENTERTAINMENT",
+    "FINANCE",
+    "FOOD_DRINK",
+    "GAMES",
+    "HEALTH_FITNESS",
+    "LIFESTYLE",
+    "NEW_PUBLICATION",
+    "PHOTO_VIDEO",
+    "PRODUCTIVITY_UTILITIES",
+    "SHOPPING",
+    "SOCIAL_NETWORKING",
+    "SPORTS",
+    "TRAVEL",
+];
+
+fn genre_slug(s: &str) -> String {
     let replaced = s.trim().to_ascii_uppercase().replace('&', " AND ");
     let mut out = String::new();
     let mut prev_us = false;
@@ -494,6 +513,30 @@ pub fn normalize_genre(s: &str) -> String {
     out.trim_matches('_').to_string()
 }
 
+/// Map an App Store genre (or a user `--genre` token) to a live Platform API genre.
+///
+/// Live 2026-08-22 corrections: `FOOD_AND_DRINK` is invalid (`FOOD_DRINK`);
+/// Productivity/Utilities collapse to `PRODUCTIVITY_UTILITIES`; News is
+/// `NEW_PUBLICATION`. Tokens already on the allow-list pass through.
+pub fn normalize_genre(s: &str) -> String {
+    let slug = genre_slug(s);
+    let mapped = match slug.as_str() {
+        "FOOD_AND_DRINK" | "FOOD_DRINK" => "FOOD_DRINK",
+        "HEALTH_AND_FITNESS" | "HEALTH_FITNESS" => "HEALTH_FITNESS",
+        "PRODUCTIVITY" | "UTILITIES" | "PRODUCTIVITY_AND_UTILITIES" | "PRODUCTIVITY_UTILITIES" => {
+            "PRODUCTIVITY_UTILITIES"
+        }
+        "NEWS" | "NEWS_PUBLICATION" | "NEW_PUBLICATION" => "NEW_PUBLICATION",
+        "PHOTO_AND_VIDEO" | "PHOTO_VIDEO" => "PHOTO_VIDEO",
+        other => other,
+    };
+    mapped.to_string()
+}
+
+pub fn is_platform_genre(genre: &str) -> bool {
+    PLATFORM_GENRES.contains(&genre)
+}
+
 pub fn infer_genre(apps: &[App]) -> Option<String> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for a in apps {
@@ -501,7 +544,7 @@ pub fn infer_genre(apps: &[App]) -> Option<String> {
             continue;
         }
         let g = normalize_genre(&a.genre);
-        if !g.is_empty() {
+        if is_platform_genre(&g) {
             *counts.entry(g).or_insert(0) += 1;
         }
     }
@@ -602,9 +645,6 @@ pub fn popularity_query_body(
             "end": end.format("%Y-%m-%d").to_string(),
             "granularity": granularity
         },
-        "sorting": [
-            { "field": "rankInGenre", "order": "ASC" }
-        ],
         "pagination": {
             "offset": offset,
             "pageSize": page_size
@@ -751,6 +791,8 @@ impl AdsClient {
             }
             offset += page_size;
         }
+        // Live API rejects `sorting.order` (2026-08-22); rank locally instead.
+        all.sort_by_key(|r| r.rank_in_genre.unwrap_or(i32::MAX));
         Ok(all)
     }
 }
@@ -998,9 +1040,28 @@ TdNxIs66JpirUckv+3LHPR78hjOhRANCAAR86WNFW1fiJBNDmasCnTdOGDfYBDp1\n\
     }
 
     #[test]
-    fn genre_normalize_and_infer() {
-        assert_eq!(normalize_genre("Productivity"), "PRODUCTIVITY");
-        assert_eq!(normalize_genre("Health & Fitness"), "HEALTH_AND_FITNESS");
+    fn genre_map_live_allow_list() {
+        assert_eq!(normalize_genre("Food & Drink"), "FOOD_DRINK");
+        assert_eq!(normalize_genre("FOOD_AND_DRINK"), "FOOD_DRINK");
+        assert_eq!(normalize_genre("FOOD_DRINK"), "FOOD_DRINK");
+        assert_eq!(normalize_genre("Health & Fitness"), "HEALTH_FITNESS");
+        assert_eq!(normalize_genre("HEALTH_AND_FITNESS"), "HEALTH_FITNESS");
+        assert_eq!(normalize_genre("Productivity"), "PRODUCTIVITY_UTILITIES");
+        assert_eq!(normalize_genre("Utilities"), "PRODUCTIVITY_UTILITIES");
+        assert_eq!(normalize_genre("PRODUCTIVITY"), "PRODUCTIVITY_UTILITIES");
+        assert_eq!(normalize_genre("News"), "NEW_PUBLICATION");
+        assert_eq!(normalize_genre("Photo & Video"), "PHOTO_VIDEO");
+        assert_eq!(normalize_genre("PHOTO_AND_VIDEO"), "PHOTO_VIDEO");
+        for allowed in PLATFORM_GENRES {
+            assert_eq!(normalize_genre(allowed), *allowed, "{allowed}");
+            assert!(is_platform_genre(allowed));
+        }
+        assert!(!is_platform_genre("FOOD_AND_DRINK"));
+        assert!(!is_platform_genre("PRODUCTIVITY"));
+    }
+
+    #[test]
+    fn infer_genre_uses_live_map() {
         let apps = vec![
             App {
                 id: Some(1),
@@ -1039,7 +1100,27 @@ TdNxIs66JpirUckv+3LHPR78hjOhRANCAAR86WNFW1fiJBNDmasCnTdOGDfYBDp1\n\
                 bundle_id: String::new(),
             },
         ];
-        assert_eq!(infer_genre(&apps).as_deref(), Some("PRODUCTIVITY"));
+        assert_eq!(
+            infer_genre(&apps).as_deref(),
+            Some("PRODUCTIVITY_UTILITIES")
+        );
+    }
+
+    #[test]
+    fn popularity_query_body_omits_sorting() {
+        let (start, end) = last_complete_sun_sat(NaiveDate::from_ymd_opt(2026, 8, 22).unwrap());
+        let body = popularity_query_body(
+            "us",
+            "FOOD_DRINK",
+            start,
+            end,
+            "WEEKLY_SUN_SAT",
+            0,
+            200,
+        );
+        let q: Value = serde_json::from_str(&body).unwrap();
+        assert!(q.get("sorting").is_none());
+        assert_eq!(q["filters"][1]["value"], "FOOD_DRINK");
     }
 
     #[test]
@@ -1102,8 +1183,12 @@ TdNxIs66JpirUckv+3LHPR78hjOhRANCAAR86WNFW1fiJBNDmasCnTdOGDfYBDp1\n\
         let q: Value = serde_json::from_str(&calls[1].2).unwrap();
         assert_eq!(q["filters"][0]["field"], "countryOrRegion");
         assert_eq!(q["filters"][0]["value"], "US");
-        assert_eq!(q["filters"][1]["value"], "PRODUCTIVITY");
+        assert_eq!(q["filters"][1]["value"], "PRODUCTIVITY_UTILITIES");
         assert_eq!(q["timeRange"]["granularity"], "WEEKLY_SUN_SAT");
+        assert!(
+            q.get("sorting").is_none(),
+            "live API rejects sorting.order; body must omit sorting"
+        );
     }
 
     #[test]
