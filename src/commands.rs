@@ -337,7 +337,7 @@ pub fn cmd_popularity(
             let apps = search_apps(client, seed, country, 10)?;
             infer_genre(&apps).ok_or_else(|| {
                 HttpError::Other(
-                    "could not infer App Store genre; pass --genre (e.g. PRODUCTIVITY)".into(),
+                    "could not infer App Store genre; pass --genre (e.g. PRODUCTIVITY_UTILITIES or FOOD_DRINK)".into(),
                 )
             })?
         }

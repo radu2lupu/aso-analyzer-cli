@@ -1,6 +1,6 @@
 [package]
 name = "aso-cli"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.74" # tested on 1.83+; clap 4.6 needs ~1.85
 description = "App Store keyword research CLI for agents (popularity, difficulty, opportunity)"

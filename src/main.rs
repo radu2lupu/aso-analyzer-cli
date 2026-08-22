@@ -70,8 +70,9 @@ struct Cli {
     #[arg(long, global = true)]
     fresh: bool,
 
-    /// App Store genre for Apple Ads search-term popularity (e.g. PRODUCTIVITY).
-    /// When omitted, inferred from iTunes search results for the keyword.
+    /// App Store genre for Apple Ads search-term popularity
+    /// (e.g. PRODUCTIVITY_UTILITIES, FOOD_DRINK). When omitted, inferred
+    /// from iTunes search results and mapped to the Platform API allow-list.
     #[arg(long, global = true)]
     genre: Option<String>,
 

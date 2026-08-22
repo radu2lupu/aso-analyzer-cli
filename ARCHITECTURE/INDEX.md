@@ -160,4 +160,4 @@ difficulty, distrust popularity.
   reliable signal. Official Apple scores replace the derived popularity
   when the term is in the Platform API report.
 
-history: CH-0001, CH-0003, CH-0005
+history: CH-0001, CH-0003, CH-0005, CH-0006
