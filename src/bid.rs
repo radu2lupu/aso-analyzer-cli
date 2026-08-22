@@ -16,7 +16,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{json, Value};
 
 use crate::ads::{
-    infer_genre, normalize_genre, normalize_term, AdsClient, SuggestionTerm, TargetCpaSuggestion,
+    infer_genre, normalize_genre, normalize_term, AdsClient, LiveSearchTerm, SuggestionTerm,
+    TargetCpaSuggestion,
 };
 use crate::apple::{lookup_app, search_apps, suggestions, App, AppLookup};
 use crate::commands::{analyze_keyword, AnalyzeOptions};
@@ -512,6 +513,26 @@ pub fn cmd_bid(
             Err(e) => eprintln!("  search '{seed}' skipped ({e})"),
         }
     }
+    if let Some(ads) = ads {
+        eprintln!("looking up competitor names via Platform API GET /v1/search/apps...");
+        for seed in &search_seeds {
+            if seed.chars().count() < 3 {
+                continue;
+            }
+            match ads.search_catalog_apps(client, seed, country) {
+                Ok(apps) => {
+                    for cat in apps {
+                        let other = cat.to_app();
+                        let key = other.id.unwrap_or_else(|| other.title.len() as i64);
+                        if seen_comp_ids.insert(key) {
+                            competitors.push(other);
+                        }
+                    }
+                }
+                Err(e) => eprintln!("  ads search/apps '{seed}' skipped ({e})"),
+            }
+        }
+    }
 
     let marketplace = subject_is_marketplace(&app.title, &app.seller, &lookup.description);
     let comparable: Vec<App> = competitors
@@ -528,6 +549,7 @@ pub fn cmd_bid(
 
     let mut suggestion_pop: HashMap<String, i32> = HashMap::new();
     let mut target_cpa: Option<TargetCpaSuggestion> = None;
+    let mut live_terms: Vec<LiveSearchTerm> = Vec::new();
     if let Some(ads) = ads {
         eprintln!("fetching Apple Ads Platform API v1 keyword suggestions...");
         match ads.suggest_keywords(client, app_id, country, &seeds) {
@@ -560,6 +582,22 @@ pub fn cmd_bid(
                 }
             }
             Err(e) => eprintln!("  search-term popularity report unavailable ({e})"),
+        }
+        // Optional: live Search Terms from existing campaigns. Empty/failure is
+        // fine — Oh A Potato may have no search-results campaigns yet.
+        match ads.live_search_terms_for_app(client, app_id) {
+            Ok(rows) => {
+                if rows.is_empty() {
+                    eprintln!("  no live search-term rows (no campaigns or low volume)");
+                } else {
+                    eprintln!("  {} live search term(s) for graduate/negate", rows.len());
+                }
+                for row in &rows {
+                    add_candidate(&mut seen, &mut candidates, &row.search_term);
+                }
+                live_terms = rows;
+            }
+            Err(e) => eprintln!("  live searchterms report skipped ({e})"),
         }
     }
 
@@ -696,7 +734,7 @@ pub fn cmd_bid(
         keywords.push(broad);
     }
 
-    let negatives: Vec<Value> = exact_rows
+    let mut negatives: Vec<Value> = exact_rows
         .iter()
         .map(|row| {
             json!({
@@ -706,6 +744,34 @@ pub fn cmd_bid(
             })
         })
         .collect();
+
+    let mut live_json = Vec::new();
+    let mut extra_neg = HashSet::new();
+    for row in &live_terms {
+        let n = fold_key(&row.search_term);
+        let (action, reason) = match classify_bid_keyword(&row.search_term, &profile) {
+            ClassifyResult::Keep { reason, .. } => ("graduate", reason),
+            ClassifyResult::Reject { reason } => {
+                if extra_neg.insert(n.clone()) {
+                    negatives.push(json!({
+                        "keyword": n,
+                        "match_type": "EXACT",
+                        "apply_to": "discovery",
+                    }));
+                }
+                ("negate", reason)
+            }
+        };
+        live_json.push(json!({
+            "search_term": row.search_term,
+            "matched_keyword": row.keyword_text,
+            "match_type": row.match_type,
+            "taps": row.taps,
+            "impressions": row.impressions,
+            "action": action,
+            "reason": reason,
+        }));
+    }
 
     let mut out = json!({
         "app": {
@@ -723,6 +789,14 @@ pub fn cmd_bid(
         },
         "ads_authenticated": ads_authenticated,
     });
+    if !live_json.is_empty() {
+        out["live_search_terms"] = json!({
+            "endpoint": crate::ads::searchterms_report_url(),
+            "timezone": "ORTZ",
+            "note": "Low-volume terms are suppressed. Empty when the account has no search-results campaigns yet.",
+            "terms": live_json,
+        });
+    }
     if let Some(cpa) = target_cpa {
         out["suggested_target_cpa"] = json!({
             "amount": cpa.amount,

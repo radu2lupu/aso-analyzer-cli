@@ -35,7 +35,7 @@ organic skill. Plugin manifest: `.cursor-plugin/plugin.json`.
 | iTunes Lookup API | `https://itunes.apple.com/lookup?id=` | 3.0s (same `search` family) | resolve `aso bid` app_id → title, seller, genre, description |
 | App Store autosuggest | `https://search.itunes.apple.com/WebObjects/MZSearchHints.woa/wa/hints` with `X-Apple-Store-Front: {id}-1,29` header | 1.0s | keyword expansion (`research`, `suggest`) and the popularity-confidence cross-check |
 | App Store web search SSR | `https://apps.apple.com/{cc}/iphone/search` | 1.5s | true ranking order for `rank` (parsed from the `<script id="serialized-server-data">` embedded JSON: shelf lockup `adamId`s, then `nextPage.results`) |
-| Apple Ads Platform API v1 (optional) | `POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query` and `POST /v1/suggestions/{keywords,phrases,categories,target-cpas}/query` | 1.0s | official search-term popularity and paid keyword / phrase suggestions. OAuth2 token at `https://appleid.apple.com/auth/oauth2/token` (0.5s). Auth unchanged from v5 (ES256 JWT client secret); `X-AP-Context: adAccountId=`. Not Campaign Management API v5 (`api.searchads.apple.com`). |
+| Apple Ads Platform API v1 (optional) | `POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query`, `POST /v1/suggestions/{keywords,phrases,categories,target-cpas}/query`, `GET /v1/search/apps`, `POST /v1/reports/apps/searchterms/query` | 1.0s | official search-term popularity, paid suggestions, competitor catalog search, and optional live Search Terms (ORTZ). OAuth2 token at `https://appleid.apple.com/auth/oauth2/token` (0.5s). `X-AP-Context: adAccountId=`. Not Campaign Management API v5 (`api.searchads.apple.com`). |
 
 Storefront ids for the autosuggest header are a hardcoded 27-country table
 (`storefront_id`); unknown countries fall back to the US storefront for
@@ -172,4 +172,4 @@ not used as a skip. Discovery rows are BROAD copies of the exacts; exacts
 are also listed as Discovery exact negatives; `discovery.search_match` is
 true for the empty Search Match ad group.
 
-history: CH-0001, CH-0003, CH-0005, CH-0006, CH-0007
+history: CH-0001, CH-0003, CH-0005, CH-0006, CH-0007, CH-0008

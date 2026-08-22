@@ -132,9 +132,12 @@ rejected for a typical category app.
 
 Works **without** Ads credentials (public iTunes lookup + autosuggest +
 search). With Platform API v1 credentials, `aso` also pulls keyword
-suggestions, phrase SEARCH popularity, and relevant genre-report terms
-(`POST https://api.ads.apple.com/v1/suggestions/…` and the existing
-popularity report). It never calls Campaign Management API v5.
+suggestions, phrase SEARCH popularity, `GET /v1/search/apps` competitor
+names, and relevant genre-report terms. If the account already has
+campaigns, it may read live Search Terms
+(`POST /v1/reports/apps/searchterms/query`, timezone ORTZ) to graduate or
+negate — that report is not required for a first bid list. It never calls
+Campaign Management API v5. There is no Ads autosuggest API.
 
 ```bash
 aso bid 1044867788

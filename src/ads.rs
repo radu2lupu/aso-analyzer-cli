@@ -42,6 +42,9 @@ pub const KEYWORD_SUGGESTIONS_PATH: &str = "/suggestions/keywords/query";
 pub const PHRASE_SUGGESTIONS_PATH: &str = "/suggestions/phrases/query";
 pub const CATEGORY_SUGGESTIONS_PATH: &str = "/suggestions/categories/query";
 pub const TARGET_CPA_SUGGESTIONS_PATH: &str = "/suggestions/target-cpas/query";
+pub const SEARCH_APPS_PATH: &str = "/search/apps";
+pub const SEARCHTERMS_REPORT_PATH: &str = "/reports/apps/searchterms/query";
+pub const CAMPAIGNS_QUERY_PATH: &str = "/campaigns/query";
 pub const TOKEN_SCOPE: &str = "searchadsorg";
 pub const JWT_AUDIENCE: &str = "https://appleid.apple.com";
 
@@ -64,6 +67,18 @@ pub fn category_suggestions_url() -> String {
 
 pub fn target_cpa_suggestions_url() -> String {
     format!("{PLATFORM_API_BASE}{TARGET_CPA_SUGGESTIONS_PATH}")
+}
+
+pub fn search_apps_url() -> String {
+    format!("{PLATFORM_API_BASE}{SEARCH_APPS_PATH}")
+}
+
+pub fn searchterms_report_url() -> String {
+    format!("{PLATFORM_API_BASE}{SEARCHTERMS_REPORT_PATH}")
+}
+
+pub fn campaigns_query_url() -> String {
+    format!("{PLATFORM_API_BASE}{CAMPAIGNS_QUERY_PATH}")
 }
 
 #[derive(Debug, Error)]
@@ -101,6 +116,11 @@ pub trait AdsTransport {
         body: &str,
         cache: bool,
     ) -> Result<String, AdsError>;
+
+    fn get(&self, url: &str, headers: &[(&str, &str)], cache: bool) -> Result<String, AdsError> {
+        let _ = (url, headers, cache);
+        Err(AdsError::Api("GET not implemented on this transport".into()))
+    }
 }
 
 impl AdsTransport for HttpClient {
@@ -122,6 +142,14 @@ impl AdsTransport for HttpClient {
             self.post_no_cache(url, family, headers, body)
         };
         result.map_err(|e| match e {
+            HttpError::Status { status, url } => AdsError::Status { status, url },
+            other => AdsError::Http(other),
+        })
+    }
+
+    fn get(&self, url: &str, headers: &[(&str, &str)], cache: bool) -> Result<String, AdsError> {
+        let _ = cache;
+        HttpClient::get(self, url, "ads", headers).map_err(|e| match e {
             HttpError::Status { status, url } => AdsError::Status { status, url },
             other => AdsError::Http(other),
         })
@@ -314,6 +342,44 @@ pub struct TargetCpaSuggestion {
     pub currency: Option<String>,
     pub country_or_region: Vec<String>,
     pub app_category: Option<String>,
+}
+
+/// `GET /v1/search/apps` row (`AppInfo`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CatalogApp {
+    pub adam_id: i64,
+    pub app_name: String,
+    pub developer_name: String,
+    pub country_or_region_codes: Vec<String>,
+}
+
+impl CatalogApp {
+    pub fn to_app(&self) -> App {
+        App {
+            id: Some(self.adam_id),
+            title: self.app_name.clone(),
+            seller: self.developer_name.clone(),
+            genre: String::new(),
+            ratings: 0,
+            stars: 0.0,
+            released: String::new(),
+            updated: String::new(),
+            price: 0.0,
+            bundle_id: String::new(),
+        }
+    }
+}
+
+/// One observed query from `POST /v1/reports/apps/searchterms/query`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LiveSearchTerm {
+    pub search_term: String,
+    pub keyword_text: Option<String>,
+    pub match_type: Option<String>,
+    pub campaign_id: Option<String>,
+    pub ad_group_id: Option<String>,
+    pub impressions: Option<i64>,
+    pub taps: Option<i64>,
 }
 
 /// One row from the Search Term Popularity report.
@@ -583,6 +649,136 @@ pub fn parse_target_cpa_suggestion(body: &str) -> Result<Option<TargetCpaSuggest
     }))
 }
 
+fn json_i64(v: &Value) -> Option<i64> {
+    v.as_i64()
+        .or_else(|| v.as_u64().map(|n| n as i64))
+        .or_else(|| v.as_f64().map(|n| n as i64))
+        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+}
+
+fn first_i64(v: &Value, keys: &[&str]) -> Option<i64> {
+    for k in keys {
+        if let Some(n) = v.get(*k).and_then(json_i64) {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn string_list(v: &Value, keys: &[&str]) -> Vec<String> {
+    for k in keys {
+        if let Some(arr) = v.get(*k).and_then(|x| x.as_array()) {
+            return arr
+                .iter()
+                .filter_map(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .collect();
+        }
+        if let Some(s) = v.get(*k).and_then(|x| x.as_str()) {
+            if !s.is_empty() {
+                return vec![s.to_string()];
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// Parse `GET /v1/search/apps` (`AppInfo` rows).
+pub fn parse_catalog_apps(body: &str) -> Result<Vec<CatalogApp>, AdsError> {
+    let v: Value = serde_json::from_str(body)
+        .map_err(|e| AdsError::Api(format!("invalid search/apps JSON: {e}")))?;
+    if let Some(msg) = api_error_message(&v) {
+        return Err(AdsError::Api(msg));
+    }
+    Ok(suggestion_row_values(&v)
+        .iter()
+        .filter_map(|row| {
+            let adam_id = first_i64(row, &["adamId", "id", "promotedObjectId"])?;
+            let app_name = first_str(row, &["appName", "name", "title"])?;
+            Some(CatalogApp {
+                adam_id,
+                app_name,
+                developer_name: first_str(row, &["developerName", "artistName", "seller"])
+                    .unwrap_or_default(),
+                country_or_region_codes: string_list(
+                    row,
+                    &["countryOrRegionCodes", "availableStorefronts", "countryOrRegion"],
+                ),
+            })
+        })
+        .collect())
+}
+
+fn parse_live_search_term_row(row: &Value) -> Option<LiveSearchTerm> {
+    let meta = row.get("metadata").unwrap_or(row);
+    let search_term = first_str(
+        meta,
+        &["searchTermText", "searchTerm", "search_term", "text"],
+    )?;
+    let keyword = meta.get("keyword");
+    let keyword_text = keyword
+        .and_then(|k| first_str(k, &["text", "keyword"]))
+        .or_else(|| first_str(meta, &["keywordText"]));
+    let match_type = keyword.and_then(|k| first_str(k, &["matchType", "match_type"]));
+    let metrics = row
+        .get("totalMetrics")
+        .or_else(|| row.get("total"))
+        .unwrap_or(row);
+    Some(LiveSearchTerm {
+        search_term,
+        keyword_text,
+        match_type,
+        campaign_id: first_i64(meta, &["campaignId"])
+            .map(|n| n.to_string())
+            .or_else(|| first_str(meta, &["campaignId"])),
+        ad_group_id: first_i64(meta, &["adGroupId"])
+            .map(|n| n.to_string())
+            .or_else(|| first_str(meta, &["adGroupId"])),
+        impressions: first_i64(metrics, &["impressions"]),
+        taps: first_i64(metrics, &["taps"]),
+    })
+}
+
+/// Parse `POST /v1/reports/apps/searchterms/query`.
+pub fn parse_searchterms_report(body: &str) -> Result<Vec<LiveSearchTerm>, AdsError> {
+    let v: Value = serde_json::from_str(body)
+        .map_err(|e| AdsError::Api(format!("invalid searchterms report JSON: {e}")))?;
+    if let Some(msg) = api_error_message(&v) {
+        return Err(AdsError::Api(msg));
+    }
+    Ok(popularity_row_values(&v)
+        .iter()
+        .chain(suggestion_row_values(&v).iter())
+        .filter_map(parse_live_search_term_row)
+        .collect())
+}
+
+/// Campaign ids from `POST /v1/campaigns/query` (used only to filter searchterms).
+pub fn parse_campaign_ids(body: &str) -> Result<Vec<String>, AdsError> {
+    let v: Value = serde_json::from_str(body)
+        .map_err(|e| AdsError::Api(format!("invalid campaigns JSON: {e}")))?;
+    if let Some(msg) = api_error_message(&v) {
+        return Err(AdsError::Api(msg));
+    }
+    let mut ids = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for row in suggestion_row_values(&v)
+        .iter()
+        .chain(popularity_row_values(&v).iter())
+    {
+        let id = first_i64(row, &["id", "campaignId"])
+            .map(|n| n.to_string())
+            .or_else(|| first_str(row, &["id", "campaignId"]));
+        if let Some(id) = id {
+            if seen.insert(id.clone()) {
+                ids.push(id);
+            }
+        }
+    }
+    Ok(ids)
+}
+
 fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
     for k in keys {
         if let Some(s) = v.get(*k).and_then(|x| x.as_str()) {
@@ -620,6 +816,8 @@ pub fn normalize_term(term: &str) -> String {
 }
 
 /// Live Platform API genre allow-list (probed 2026-08-22).
+/// Official docs do not publish a closed enum — do not invent synonyms.
+/// `FOOD_DRINK` is the live Food & Drink token (`FOOD_AND_DRINK` is invalid).
 pub const PLATFORM_GENRES: &[&str] = &[
     "BUSINESS",
     "EDUCATION",
@@ -911,6 +1109,80 @@ pub fn target_cpa_query_body(adam_id: i64, country: Option<&str>) -> String {
         }
     }
     json!({ "filters": filters }).to_string()
+}
+
+/// `GET /v1/search/apps` — `query` must be at least 3 characters.
+pub fn search_apps_request_url(query: &str, country: &str, limit: u32) -> Result<String, AdsError> {
+    let q = query.trim();
+    if q.chars().count() < 3 {
+        return Err(AdsError::Api(
+            "GET /v1/search/apps requires query of at least 3 characters".into(),
+        ));
+    }
+    let cc = country.trim().to_ascii_uppercase();
+    let mut pairs = vec![
+        ("query", q.to_string()),
+        ("limit", limit.max(1).to_string()),
+        ("offset", "0".into()),
+    ];
+    if !cc.is_empty() {
+        pairs.push(("storeFronts", cc));
+    }
+    let qs: Vec<String> = pairs
+        .iter()
+        .map(|(k, v)| format!("{}={}", urlencoding(k), urlencoding(v)))
+        .collect();
+    Ok(format!("{}?{}", search_apps_url(), qs.join("&")))
+}
+
+pub fn campaigns_query_body(adam_id: i64, offset: u32, page_size: u32) -> String {
+    json!({
+        "filters": promoted_object_filters(adam_id),
+        "pagination": { "offset": offset, "pageSize": page_size }
+    })
+    .to_string()
+}
+
+/// Official search-terms report. Timezone is **ORTZ only**. Filter `campaignId`
+/// or `adGroupId`. Omit sorting (live popularity already rejected `sorting.order`).
+pub fn searchterms_report_query_body(
+    campaign_id: Option<&str>,
+    ad_group_id: Option<&str>,
+    start: NaiveDate,
+    end: NaiveDate,
+    offset: u32,
+    page_size: u32,
+) -> String {
+    let mut filters = Vec::new();
+    if let Some(id) = campaign_id {
+        if !id.is_empty() {
+            filters.push(json!({
+                "field": "campaignId",
+                "operator": "EQUALS",
+                "value": id
+            }));
+        }
+    }
+    if let Some(id) = ad_group_id {
+        if !id.is_empty() {
+            filters.push(json!({
+                "field": "adGroupId",
+                "operator": "EQUALS",
+                "value": id
+            }));
+        }
+    }
+    json!({
+        "filters": filters,
+        "timeRange": {
+            "start": start.format("%Y-%m-%d").to_string(),
+            "end": end.format("%Y-%m-%d").to_string(),
+            "timeZone": "ORTZ",
+            "granularity": "DAILY"
+        },
+        "pagination": { "offset": offset, "pageSize": page_size }
+    })
+    .to_string()
 }
 
 struct CachedToken {
@@ -1219,6 +1491,99 @@ impl AdsClient {
         let resp = self.post_query(http, &url, &body)?;
         parse_target_cpa_suggestion(&resp)
     }
+
+    fn get_json<T: AdsTransport>(&self, http: &T, url: &str) -> Result<String, AdsError> {
+        let token = self.access_token(http)?;
+        let (auth, context) = self.auth_headers(&token);
+        http.get(
+            url,
+            &[
+                ("Authorization", auth.as_str()),
+                ("X-AP-Context", context.as_str()),
+            ],
+            true,
+        )
+    }
+
+    /// `GET /v1/search/apps?query=…` (min 3 chars). Not Campaign Management v5.
+    pub fn search_catalog_apps<T: AdsTransport>(
+        &self,
+        http: &T,
+        query: &str,
+        country: &str,
+    ) -> Result<Vec<CatalogApp>, AdsError> {
+        let url = search_apps_request_url(query, country, 20)?;
+        let resp = self.get_json(http, &url)?;
+        parse_catalog_apps(&resp)
+    }
+
+    /// Campaign ids for this adamId so searchterms can filter `campaignId`.
+    pub fn campaign_ids_for_app<T: AdsTransport>(
+        &self,
+        http: &T,
+        adam_id: i64,
+    ) -> Result<Vec<String>, AdsError> {
+        let url = campaigns_query_url();
+        let body = campaigns_query_body(adam_id, 0, 20);
+        let resp = self.post_query(http, &url, &body)?;
+        parse_campaign_ids(&resp)
+    }
+
+    /// `POST /v1/reports/apps/searchterms/query` for one campaign (ORTZ).
+    pub fn searchterms_report<T: AdsTransport>(
+        &self,
+        http: &T,
+        campaign_id: &str,
+        start: NaiveDate,
+        end: NaiveDate,
+    ) -> Result<Vec<LiveSearchTerm>, AdsError> {
+        let url = searchterms_report_url();
+        let body = searchterms_report_query_body(
+            Some(campaign_id),
+            None,
+            start,
+            end,
+            0,
+            50,
+        );
+        let resp = self.post_query(http, &url, &body)?;
+        parse_searchterms_report(&resp)
+    }
+
+    /// Live search terms for graduate/negate. Empty if the account has no
+    /// campaigns yet — never required for a first bid list.
+    pub fn live_search_terms_for_app<T: AdsTransport>(
+        &self,
+        http: &T,
+        adam_id: i64,
+    ) -> Result<Vec<LiveSearchTerm>, AdsError> {
+        let ids = self.campaign_ids_for_app(http, adam_id)?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let today = Utc::now().date_naive();
+        let end = today - ChronoDuration::days(1);
+        let start = end - ChronoDuration::days(13);
+        let mut all = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for id in ids.iter().take(5) {
+            match self.searchterms_report(http, id, start, end) {
+                Ok(rows) => {
+                    for row in rows {
+                        let key = normalize_term(&row.search_term);
+                        if seen.insert(key) {
+                            all.push(row);
+                        }
+                    }
+                }
+                Err(e) => {
+                    // One campaign failing must not drop the rest.
+                    eprintln!("  searchterms for campaign {id} skipped ({e})");
+                }
+            }
+        }
+        Ok(all)
+    }
 }
 
 fn strip_sorting_field(body: &str) -> Option<String> {
@@ -1324,6 +1689,22 @@ TdNxIs66JpirUckv+3LHPR78hjOhRANCAAR86WNFW1fiJBNDmasCnTdOGDfYBDp1\n\
 
     impl AdsTransport for MockTransport {
         fn post(
+            &self,
+            url: &str,
+            headers: &[(&str, &str)],
+            body: &str,
+            cache: bool,
+        ) -> Result<String, AdsError> {
+            self.record(url, headers, body, cache)
+        }
+
+        fn get(&self, url: &str, headers: &[(&str, &str)], cache: bool) -> Result<String, AdsError> {
+            self.record(url, headers, "", cache)
+        }
+    }
+
+    impl MockTransport {
+        fn record(
             &self,
             url: &str,
             headers: &[(&str, &str)],
@@ -1657,6 +2038,9 @@ TdNxIs66JpirUckv+3LHPR78hjOhRANCAAR86WNFW1fiJBNDmasCnTdOGDfYBDp1\n\
             category_suggestions_url(),
             target_cpa_suggestions_url(),
             search_term_popularity_url(),
+            search_apps_url(),
+            searchterms_report_url(),
+            campaigns_query_url(),
         ] {
             assert!(
                 url.starts_with("https://api.ads.apple.com/v1/"),
@@ -1798,5 +2182,82 @@ TdNxIs66JpirUckv+3LHPR78hjOhRANCAAR86WNFW1fiJBNDmasCnTdOGDfYBDp1\n\
             .iter()
             .any(|(k, v)| k == "X-AP-Context" && v == "adAccountId=40669820"));
         assert!(!calls[1].0.contains("searchads.apple.com"));
+    }
+
+    #[test]
+    fn search_apps_url_and_catalog_parse() {
+        let err = search_apps_request_url("ab", "us", 20).unwrap_err();
+        assert!(matches!(err, AdsError::Api(m) if m.contains("3")));
+        let url = search_apps_request_url("yummly", "us", 20).unwrap();
+        assert!(url.starts_with("https://api.ads.apple.com/v1/search/apps?"));
+        assert!(url.contains("query=yummly"));
+        assert!(url.contains("storeFronts=US"));
+        assert!(!url.contains("searchads.apple.com"));
+        let apps = parse_catalog_apps(
+            r#"{
+                "result": [
+                    {
+                        "adamId": 123456789,
+                        "appName": "Yummly Recipes",
+                        "developerName": "Yummly Inc.",
+                        "countryOrRegionCodes": ["US", "GB"]
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(apps[0].adam_id, 123456789);
+        assert_eq!(apps[0].app_name, "Yummly Recipes");
+        assert_eq!(apps[0].to_app().title, "Yummly Recipes");
+    }
+
+    #[test]
+    fn searchterms_body_is_ortz_and_filters_campaign() {
+        let start = NaiveDate::from_ymd_opt(2026, 8, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 8, 14).unwrap();
+        let body = searchterms_report_query_body(Some("444555666"), None, start, end, 0, 20);
+        let q: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(q["timeRange"]["timeZone"], "ORTZ");
+        assert_eq!(q["timeRange"]["granularity"], "DAILY");
+        assert_eq!(q["filters"][0]["field"], "campaignId");
+        assert_eq!(q["filters"][0]["value"], "444555666");
+        assert!(q.get("sorting").is_none());
+        let rows = parse_searchterms_report(
+            r#"{
+                "result": {"rows": [{
+                    "metadata": {
+                        "searchTermText": "best productivity app 2025",
+                        "keyword": {"text": "productivity app", "matchType": "BROAD"},
+                        "campaignId": 444555666,
+                        "adGroupId": 555666777
+                    },
+                    "totalMetrics": {"impressions": 3000, "taps": 150}
+                }]}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(rows[0].search_term, "best productivity app 2025");
+        assert_eq!(rows[0].taps, Some(150));
+        assert_eq!(rows[0].match_type.as_deref(), Some("BROAD"));
+    }
+
+    #[test]
+    fn search_catalog_apps_uses_platform_get() {
+        let token_json = r#"{"access_token":"tok-live","expires_in":3600}"#;
+        let apps_json = r#"{"result":[{"adamId":99,"appName":"Mealime","developerName":"Mealime Inc."}]}"#;
+        let http = MockTransport::new(vec![
+            ("appleid.apple.com/auth/oauth2/token".into(), Ok(token_json.into())),
+            ("/search/apps".into(), Ok(apps_json.into())),
+        ]);
+        let client = AdsClient::new(test_creds());
+        let apps = client.search_catalog_apps(&http, "mealime", "us").unwrap();
+        assert_eq!(apps[0].app_name, "Mealime");
+        let calls = http.calls.lock().unwrap();
+        assert!(calls[1].0.contains("https://api.ads.apple.com/v1/search/apps?"));
+        assert!(!calls[1].0.contains("searchads.apple.com"));
+        assert!(calls[1]
+            .1
+            .iter()
+            .any(|(k, v)| k == "X-AP-Context" && v == "adAccountId=40669820"));
     }
 }

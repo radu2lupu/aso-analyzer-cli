@@ -19,4 +19,4 @@ commitments; items below are candidates, unordered.
 - **Google Play support.** Same workflow against Play Store public data.
 - **CSV output.** Alternative output format for spreadsheet workflows.
 
-history: CH-0001, CH-0003, CH-0005, CH-0006, CH-0007
+history: CH-0001, CH-0003, CH-0005, CH-0006, CH-0007, CH-0008

@@ -87,6 +87,13 @@ Management API v5 (`api.searchads.apple.com/api/v5`; sunset 2027-01-26).
 | `POST /v1/suggestions/categories/query` | Category suggestions (same pattern) |
 | `POST /v1/insights/apps/search-term-popularity/query` | Genre + country top terms; keep only relevant rows. Genre `FOOD_DRINK` not `FOOD_AND_DRINK` |
 | `POST /v1/suggestions/target-cpas/query` | Optional; never block the keyword list on it |
+| `GET /v1/search/apps?query=` | Competitor name lookup (min 3 chars). Prefer this over a v5 `search/apps` call. Public iTunes/`aso search` still used. |
+| `POST /v1/reports/apps/searchterms/query` | Live Search Terms if the account already has campaigns. Filter `campaignId` or `adGroupId`. Timezone **ORTZ only**. Low-volume terms suppressed. Use to graduate/negate. **Not required** for a first bid list. |
+
+There is no App Store autosuggest Ads API. Phrase popularity stays
+`POST /v1/suggestions/phrases/query` with `queryType=SEARCH`. Genre token
+for Food & Drink is `FOOD_DRINK` (live-verified). Official docs do not
+publish a closed genre enum — do not invent synonyms.
 
 Same OAuth + `X-AP-Context: adAccountId=…` as `aso popularity`.
 
