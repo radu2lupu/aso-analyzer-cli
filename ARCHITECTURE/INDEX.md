@@ -12,27 +12,30 @@ Rust Cargo package (`aso-cli`) at the repo root. Two binaries:
   (`src/bin/validate_plugin.rs`)
 
 Library modules: `http` + `cache` (HTTP with disk cache and rate spacing),
-`apple` (iTunes search, autosuggest, SSR ranking), `ads` (optional Apple Ads
-Platform API v1 auth + search-term popularity report), `scoring` (popularity /
-difficulty / opportunity / classify), `commands` (subcommand orchestration).
+`apple` (iTunes search / lookup, autosuggest, SSR ranking), `ads` (optional
+Apple Ads Platform API v1 auth + search-term popularity + suggestions),
+`scoring` (popularity / difficulty / opportunity / classify), `bid` (paid
+ASA classify + `aso bid`), `commands` (organic subcommand orchestration).
 
-Six subcommands (`research`, `score`, `rank`, `suggest`, `search`,
-`popularity`) via clap.
+Seven subcommands (`research`, `score`, `rank`, `suggest`, `search`,
+`popularity`, `bid`) via clap.
 All results are a single JSON object on stdout; progress and errors go to
 stderr. Exit 0 on success, 1 on network/HTTP failure, 130 on interrupt.
 
-A Cursor / Claude agent skill ships in
-`skills/aso-keyword-research/SKILL.md` (Cursor plugin layout; `skill/` is a
-pointer). Plugin manifest: `.cursor-plugin/plugin.json`.
+Cursor / Claude agent skills ship in
+`skills/aso-keyword-research/SKILL.md` (organic) and
+`skills/aso-bid-keywords/SKILL.md` (paid). `skill/` is a pointer to the
+organic skill. Plugin manifest: `.cursor-plugin/plugin.json`.
 
 ## Data sources (all public, no auth)
 
 | Source | URL | Rate spacing | Used for |
 |---|---|---|---|
 | iTunes Search API | `https://itunes.apple.com/search` (`entity=software&media=software`) | 3.0s | competitor landscape per keyword: ratings, stars, release dates, sellers |
+| iTunes Lookup API | `https://itunes.apple.com/lookup?id=` | 3.0s (same `search` family) | resolve `aso bid` app_id → title, seller, genre, description |
 | App Store autosuggest | `https://search.itunes.apple.com/WebObjects/MZSearchHints.woa/wa/hints` with `X-Apple-Store-Front: {id}-1,29` header | 1.0s | keyword expansion (`research`, `suggest`) and the popularity-confidence cross-check |
 | App Store web search SSR | `https://apps.apple.com/{cc}/iphone/search` | 1.5s | true ranking order for `rank` (parsed from the `<script id="serialized-server-data">` embedded JSON: shelf lockup `adamId`s, then `nextPage.results`) |
-| Apple Ads Platform API v1 (optional) | `POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query` | 1.0s | official search-term popularity for terms in Apple's genre/country report. OAuth2 token at `https://appleid.apple.com/auth/oauth2/token` (0.5s). Auth unchanged from v5 (ES256 JWT client secret); `X-AP-Context: adAccountId=`. Not the collapsed v5 `/keywords/targeting` SAP. |
+| Apple Ads Platform API v1 (optional) | `POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query`, `POST /v1/suggestions/{keywords,phrases,categories,target-cpas}/query`, `GET /v1/search/apps`, `POST /v1/reports/apps/searchterms/query` | 1.0s | official search-term popularity, paid suggestions, competitor catalog search, and optional live Search Terms (ORTZ). OAuth2 token at `https://appleid.apple.com/auth/oauth2/token` (0.5s). `X-AP-Context: adAccountId=`. Not Campaign Management API v5 (`api.searchads.apple.com`). |
 
 Storefront ids for the autosuggest header are a hardcoded 27-country table
 (`storefront_id`); unknown countries fall back to the US storefront for
@@ -160,4 +163,13 @@ difficulty, distrust popularity.
   reliable signal. Official Apple scores replace the derived popularity
   when the term is in the Platform API report.
 
-history: CH-0001, CH-0003, CH-0005, CH-0006
+## Paid keyword selection (`aso bid`)
+
+`src/bid.rs` classifies candidates into Brand / Category / Competitor or
+rejects them (non-substitute delivery/restaurant brands, irrelevant terms).
+Own brand is always kept as Brand/EXACT. Organic difficulty is recorded,
+not used as a skip. Discovery rows are BROAD copies of the exacts; exacts
+are also listed as Discovery exact negatives; `discovery.search_match` is
+true for the empty Search Match ad group.
+
+history: CH-0001, CH-0003, CH-0005, CH-0006, CH-0007, CH-0008
