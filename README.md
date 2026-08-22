@@ -376,6 +376,7 @@ the repository at [cursor.com/marketplace/publish](https://cursor.com/marketplac
 ```bash
 mkdir -p ~/.claude/skills
 cp -r skills/aso-keyword-research ~/.claude/skills/aso-keyword-research
+cp -r skills/aso-bid-keywords ~/.claude/skills/aso-bid-keywords
 ```
 
 (The old [`skill/`](skill/SKILL.md) path is a thin pointer to the canonical
