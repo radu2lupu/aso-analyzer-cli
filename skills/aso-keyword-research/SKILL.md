@@ -28,6 +28,7 @@ tell the user how to install it rather than inventing scores.
 | `aso suggest "<term>"` | Raw Apple autosuggest (popularity-ordered, only real user search terms). | ~1s |
 | `aso search "<term>" [--limit N]` | Raw competitor apps for a term. | ~3s |
 | `aso popularity "<kw>" [...]` | Official Apple Ads search-term popularity. **Requires Ads credentials.** | ~1s after auth |
+| `aso bid <app_id> [seeds...]` | **Paid** Apple Search Ads keyword list (Brand / Category / Competitor / Discovery). Optional Ads creds. See [`../aso-bid-keywords/SKILL.md`](../aso-bid-keywords/SKILL.md). | ~3s per scored keyword |
 
 Global flags: `--country <cc>` (two-letter storefront, default us; use local
 language for non-English storefronts, e.g. `--country de research "rezept"`),

@@ -38,12 +38,32 @@ use crate::http::{HttpClient, HttpError};
 pub const PLATFORM_API_BASE: &str = "https://api.ads.apple.com/v1";
 pub const TOKEN_URL: &str = "https://appleid.apple.com/auth/oauth2/token";
 pub const SEARCH_TERM_POPULARITY_PATH: &str = "/insights/apps/search-term-popularity/query";
+pub const KEYWORD_SUGGESTIONS_PATH: &str = "/suggestions/keywords/query";
+pub const PHRASE_SUGGESTIONS_PATH: &str = "/suggestions/phrases/query";
+pub const CATEGORY_SUGGESTIONS_PATH: &str = "/suggestions/categories/query";
+pub const TARGET_CPA_SUGGESTIONS_PATH: &str = "/suggestions/target-cpas/query";
 pub const TOKEN_SCOPE: &str = "searchadsorg";
 pub const JWT_AUDIENCE: &str = "https://appleid.apple.com";
 
 /// Documented Platform API query path (relative to [`PLATFORM_API_BASE`]).
 pub fn search_term_popularity_url() -> String {
     format!("{PLATFORM_API_BASE}{SEARCH_TERM_POPULARITY_PATH}")
+}
+
+pub fn keyword_suggestions_url() -> String {
+    format!("{PLATFORM_API_BASE}{KEYWORD_SUGGESTIONS_PATH}")
+}
+
+pub fn phrase_suggestions_url() -> String {
+    format!("{PLATFORM_API_BASE}{PHRASE_SUGGESTIONS_PATH}")
+}
+
+pub fn category_suggestions_url() -> String {
+    format!("{PLATFORM_API_BASE}{CATEGORY_SUGGESTIONS_PATH}")
+}
+
+pub fn target_cpa_suggestions_url() -> String {
+    format!("{PLATFORM_API_BASE}{TARGET_CPA_SUGGESTIONS_PATH}")
 }
 
 #[derive(Debug, Error)]
@@ -281,6 +301,21 @@ pub fn parse_token_response(body: &str) -> Result<(String, u64), AdsError> {
     Ok((token.to_string(), expires_in))
 }
 
+/// A keyword or phrase suggestion from Platform API v1 (`popularity` 0–100).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SuggestionTerm {
+    pub text: String,
+    pub popularity: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TargetCpaSuggestion {
+    pub amount: Option<String>,
+    pub currency: Option<String>,
+    pub country_or_region: Vec<String>,
+    pub app_category: Option<String>,
+}
+
 /// One row from the Search Term Popularity report.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchTermRow {
@@ -440,6 +475,112 @@ fn parse_popularity_row(row: Value) -> Option<SearchTermRow> {
 
 fn valid_pop_100(v: i32) -> Option<i32> {
     (1..=100).contains(&v).then_some(v)
+}
+
+fn valid_pop_0_to_100(v: i32) -> Option<i32> {
+    (0..=100).contains(&v).then_some(v)
+}
+
+fn suggestion_row_values(v: &Value) -> Vec<Value> {
+    if let Some(arr) = v.get("result").and_then(|r| r.as_array()) {
+        return arr.clone();
+    }
+    popularity_row_values(v)
+}
+
+fn parse_suggestion_term(row: &Value, text_keys: &[&str]) -> Option<SuggestionTerm> {
+    let text = first_str(row, text_keys)?;
+    let popularity = match first_i32(
+        row,
+        &[
+            "popularity",
+            "searchPopularity",
+            "searchPopularity1to100",
+            "search_popularity_1_to_100",
+        ],
+    ) {
+        Some(raw) => Some(valid_pop_0_to_100(raw)?),
+        None => None,
+    };
+    Some(SuggestionTerm { text, popularity })
+}
+
+/// Parse `POST /v1/suggestions/keywords/query` (`KeywordSuggestion.text` + `popularity`).
+pub fn parse_keyword_suggestions(body: &str) -> Result<Vec<SuggestionTerm>, AdsError> {
+    parse_suggestion_list(body, &["text", "keyword", "searchTerm", "search_term"])
+}
+
+/// Parse `POST /v1/suggestions/phrases/query` (`PhraseSuggestion.phrase` + `popularity`).
+pub fn parse_phrase_suggestions(body: &str) -> Result<Vec<SuggestionTerm>, AdsError> {
+    parse_suggestion_list(body, &["phrase", "text", "keyword", "searchTerm"])
+}
+
+/// Parse `POST /v1/suggestions/categories/query`.
+pub fn parse_category_suggestions(body: &str) -> Result<Vec<SuggestionTerm>, AdsError> {
+    parse_suggestion_list(body, &["category", "name", "text", "genre"])
+}
+
+fn parse_suggestion_list(body: &str, text_keys: &[&str]) -> Result<Vec<SuggestionTerm>, AdsError> {
+    let v: Value = serde_json::from_str(body)
+        .map_err(|e| AdsError::Api(format!("invalid suggestion JSON: {e}")))?;
+    if let Some(msg) = api_error_message(&v) {
+        return Err(AdsError::Api(msg));
+    }
+    Ok(suggestion_row_values(&v)
+        .iter()
+        .filter_map(|row| parse_suggestion_term(row, text_keys))
+        .collect())
+}
+
+pub fn parse_target_cpa_suggestion(body: &str) -> Result<Option<TargetCpaSuggestion>, AdsError> {
+    let v: Value = serde_json::from_str(body)
+        .map_err(|e| AdsError::Api(format!("invalid target-cpa JSON: {e}")))?;
+    if let Some(msg) = api_error_message(&v) {
+        return Err(AdsError::Api(msg));
+    }
+    let obj = if let Some(o) = v.get("result") {
+        if o.is_null() {
+            return Ok(None);
+        }
+        if o.is_array() {
+            o.as_array().and_then(|a| a.first()).cloned()
+        } else {
+            Some(o.clone())
+        }
+    } else {
+        v.get("data").cloned()
+    };
+    let Some(obj) = obj else {
+        return Ok(None);
+    };
+    let money = obj.get("suggestedTargetCPA").cloned().unwrap_or(Value::Null);
+    let amount = first_str(&money, &["amount"]).or_else(|| first_str(&obj, &["amount"]));
+    let currency = first_str(&money, &["currency"]).or_else(|| first_str(&obj, &["currency"]));
+    let mut countries = Vec::new();
+    if let Some(arr) = obj
+        .get("countryOrRegion")
+        .or_else(|| obj.get("countriesOrRegions"))
+        .and_then(|c| c.as_array())
+    {
+        for c in arr {
+            if let Some(s) = c.as_str() {
+                if !s.is_empty() {
+                    countries.push(s.to_string());
+                }
+            }
+        }
+    } else if let Some(s) = first_str(&obj, &["countryOrRegion", "countriesOrRegions"]) {
+        countries.push(s);
+    }
+    if amount.is_none() && currency.is_none() && countries.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(TargetCpaSuggestion {
+        amount,
+        currency,
+        country_or_region: countries,
+        app_category: first_str(&obj, &["appCategory", "genre", "category"]),
+    }))
 }
 
 fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
@@ -653,6 +794,125 @@ pub fn popularity_query_body(
     .to_string()
 }
 
+fn filter_eq_list(field: &str, value: &str) -> Value {
+    json!({
+        "field": field,
+        "operator": "EQUALS",
+        "value": [value]
+    })
+}
+
+fn filter_in_list(field: &str, values: &[String]) -> Value {
+    json!({
+        "field": field,
+        "operator": "IN",
+        "value": values
+    })
+}
+
+fn promoted_object_filters(adam_id: i64) -> Vec<Value> {
+    vec![
+        filter_eq_list("promotedObjectId", &adam_id.to_string()),
+        filter_eq_list("promotedObjectType", "APPSTORE_APP"),
+    ]
+}
+
+/// Official keyword-suggestions body. `sorting` is documented as `popularity DESC`;
+/// the live popularity report already rejected `sorting.order` — callers retry
+/// without it on HTTP 400.
+pub fn keyword_suggestions_query_body(
+    adam_id: i64,
+    country: Option<&str>,
+    terms: &[String],
+    offset: u32,
+    page_size: u32,
+    include_sorting: bool,
+) -> String {
+    let mut filters = promoted_object_filters(adam_id);
+    if let Some(cc) = country {
+        let cc = cc.to_ascii_uppercase();
+        if !cc.is_empty() {
+            filters.push(filter_in_list("countriesOrRegions", &[cc]));
+        }
+    }
+    let terms: Vec<String> = terms
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if !terms.is_empty() {
+        filters.push(filter_in_list("terms", &terms));
+    }
+    let mut body = json!({
+        "filters": filters,
+        "pagination": { "offset": offset, "pageSize": page_size }
+    });
+    if include_sorting {
+        body["sorting"] = json!([{ "field": "popularity", "order": "DESC" }]);
+    }
+    body.to_string()
+}
+
+/// Phrase / category suggestions. `SUGGESTION` requires the promoted object;
+/// `SEARCH` looks up known values (`IN`) or partial (`LIKE`).
+pub fn phrase_or_category_query_body(
+    field: &str,
+    query_type: &str,
+    adam_id: Option<i64>,
+    values: &[String],
+    like: Option<&str>,
+    offset: u32,
+    page_size: u32,
+    include_sorting: bool,
+) -> String {
+    let query_type = query_type.to_ascii_uppercase();
+    let mut filters = Vec::new();
+    if query_type != "SEARCH" {
+        if let Some(id) = adam_id {
+            filters.extend(promoted_object_filters(id));
+        }
+    }
+    filters.push(filter_eq_list("queryType", &query_type));
+    let values: Vec<String> = values
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if query_type == "SEARCH" && !values.is_empty() {
+        filters.push(filter_in_list(field, &values));
+    } else if query_type == "SEARCH" {
+        if let Some(partial) = like {
+            let partial = partial.trim();
+            if !partial.is_empty() {
+                filters.push(json!({
+                    "field": field,
+                    "operator": "LIKE",
+                    "value": [partial]
+                }));
+            }
+        }
+    }
+    let mut body = json!({
+        "filters": filters,
+        "pagination": { "offset": offset, "pageSize": page_size }
+    });
+    if include_sorting {
+        body["sorting"] = json!([{ "field": "popularity", "order": "DESC" }]);
+    }
+    body.to_string()
+}
+
+pub fn target_cpa_query_body(adam_id: i64, country: Option<&str>) -> String {
+    let mut filters = promoted_object_filters(adam_id);
+    if let Some(cc) = country {
+        let cc = cc.to_ascii_uppercase();
+        if !cc.is_empty() {
+            filters.push(filter_in_list("countryOrRegion", &[cc]));
+        }
+    }
+    json!({ "filters": filters }).to_string()
+}
+
 struct CachedToken {
     value: String,
     expires_at: Instant,
@@ -795,6 +1055,180 @@ impl AdsClient {
         all.sort_by_key(|r| r.rank_in_genre.unwrap_or(i32::MAX));
         Ok(all)
     }
+
+    fn auth_headers(&self, token: &str) -> (String, String) {
+        (
+            format!("Bearer {token}"),
+            format!("adAccountId={}", self.creds.ad_account_id),
+        )
+    }
+
+    /// POST a Platform API v1 `/query` body. If the live API 400s on
+    /// `sorting.order` (already seen on popularity), drop `sorting` and retry.
+    fn post_query<T: AdsTransport>(
+        &self,
+        http: &T,
+        url: &str,
+        body: &str,
+    ) -> Result<String, AdsError> {
+        let token = self.access_token(http)?;
+        let (auth, context) = self.auth_headers(&token);
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("X-AP-Context", context.as_str()),
+            ("Content-Type", "application/json"),
+        ];
+        match http.post(url, &headers, body, true) {
+            Ok(resp) => Ok(resp),
+            Err(AdsError::Status { status: 400, .. }) => {
+                let stripped = strip_sorting_field(body);
+                if stripped.as_deref() == Some(body) || stripped.is_none() {
+                    return Err(AdsError::Status {
+                        status: 400,
+                        url: url.to_string(),
+                    });
+                }
+                let stripped = stripped.unwrap();
+                http.post(url, &headers, &stripped, true)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `POST /v1/suggestions/keywords/query` for this adamId.
+    pub fn suggest_keywords<T: AdsTransport>(
+        &self,
+        http: &T,
+        adam_id: i64,
+        country: &str,
+        terms: &[String],
+    ) -> Result<Vec<SuggestionTerm>, AdsError> {
+        let url = keyword_suggestions_url();
+        let mut all = Vec::new();
+        let mut offset = 0u32;
+        let page_size = 50u32;
+        for _ in 0..4 {
+            let body = keyword_suggestions_query_body(
+                adam_id,
+                Some(country),
+                terms,
+                offset,
+                page_size,
+                true,
+            );
+            let resp = self.post_query(http, &url, &body)?;
+            let page = parse_keyword_suggestions(&resp)?;
+            let n = page.len() as u32;
+            all.extend(page);
+            if n < page_size {
+                break;
+            }
+            offset += page_size;
+        }
+        all.sort_by(|a, b| b.popularity.unwrap_or(-1).cmp(&a.popularity.unwrap_or(-1)));
+        Ok(all)
+    }
+
+    /// `POST /v1/suggestions/phrases/query` with `queryType=SUGGESTION`.
+    pub fn suggest_phrases<T: AdsTransport>(
+        &self,
+        http: &T,
+        adam_id: i64,
+    ) -> Result<Vec<SuggestionTerm>, AdsError> {
+        let url = phrase_suggestions_url();
+        let body = phrase_or_category_query_body(
+            "phrase",
+            "SUGGESTION",
+            Some(adam_id),
+            &[],
+            None,
+            0,
+            50,
+            true,
+        );
+        let resp = self.post_query(http, &url, &body)?;
+        let mut rows = parse_phrase_suggestions(&resp)?;
+        rows.sort_by(|a, b| b.popularity.unwrap_or(-1).cmp(&a.popularity.unwrap_or(-1)));
+        Ok(rows)
+    }
+
+    /// `POST /v1/suggestions/phrases/query` SEARCH (`phrase IN`) for known terms.
+    pub fn search_phrases<T: AdsTransport>(
+        &self,
+        http: &T,
+        phrases: &[String],
+    ) -> Result<Vec<SuggestionTerm>, AdsError> {
+        let phrases: Vec<String> = phrases
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if phrases.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = phrase_suggestions_url();
+        let mut all = Vec::new();
+        for chunk in phrases.chunks(25) {
+            let body = phrase_or_category_query_body(
+                "phrase",
+                "SEARCH",
+                None,
+                chunk,
+                None,
+                0,
+                50,
+                true,
+            );
+            let resp = self.post_query(http, &url, &body)?;
+            all.extend(parse_phrase_suggestions(&resp)?);
+        }
+        Ok(all)
+    }
+
+    /// `POST /v1/suggestions/categories/query` SUGGESTION.
+    pub fn suggest_categories<T: AdsTransport>(
+        &self,
+        http: &T,
+        adam_id: i64,
+    ) -> Result<Vec<SuggestionTerm>, AdsError> {
+        let url = category_suggestions_url();
+        let body = phrase_or_category_query_body(
+            "category",
+            "SUGGESTION",
+            Some(adam_id),
+            &[],
+            None,
+            0,
+            50,
+            true,
+        );
+        let resp = self.post_query(http, &url, &body)?;
+        parse_category_suggestions(&resp)
+    }
+
+    /// Optional `POST /v1/suggestions/target-cpas/query`. Failures must not
+    /// block keyword selection — callers should log and continue.
+    pub fn suggest_target_cpa<T: AdsTransport>(
+        &self,
+        http: &T,
+        adam_id: i64,
+        country: &str,
+    ) -> Result<Option<TargetCpaSuggestion>, AdsError> {
+        let url = target_cpa_suggestions_url();
+        let body = target_cpa_query_body(adam_id, Some(country));
+        let resp = self.post_query(http, &url, &body)?;
+        parse_target_cpa_suggestion(&resp)
+    }
+}
+
+fn strip_sorting_field(body: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(body).ok()?;
+    let obj = v.as_object_mut()?;
+    if !obj.contains_key("sorting") {
+        return Some(body.to_string());
+    }
+    obj.remove("sorting");
+    Some(v.to_string())
 }
 
 fn form_urlencoded(pairs: &[(&str, &str)]) -> String {
@@ -1213,5 +1647,156 @@ TdNxIs66JpirUckv+3LHPR78hjOhRANCAAR86WNFW1fiJBNDmasCnTdOGDfYBDp1\n\
         std::fs::write(&path, TEST_P8).unwrap();
         let from_path = load_private_key(path.to_str().unwrap()).unwrap();
         assert_eq!(from_path.trim(), pem.trim());
+    }
+
+    #[test]
+    fn suggestion_urls_are_platform_v1_not_campaign_v5() {
+        for url in [
+            keyword_suggestions_url(),
+            phrase_suggestions_url(),
+            category_suggestions_url(),
+            target_cpa_suggestions_url(),
+            search_term_popularity_url(),
+        ] {
+            assert!(
+                url.starts_with("https://api.ads.apple.com/v1/"),
+                "{url}"
+            );
+            assert!(!url.contains("searchads.apple.com"), "{url}");
+            assert!(!url.contains("/api/v5"), "{url}");
+        }
+    }
+
+    #[test]
+    fn keyword_suggestions_body_has_required_filters() {
+        let body = keyword_suggestions_query_body(
+            123456,
+            Some("us"),
+            &["recipe manager".into()],
+            0,
+            20,
+            true,
+        );
+        let q: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(q["filters"][0]["field"], "promotedObjectId");
+        assert_eq!(q["filters"][0]["value"], json!(["123456"]));
+        assert_eq!(q["filters"][1]["field"], "promotedObjectType");
+        assert_eq!(q["filters"][1]["value"], json!(["APPSTORE_APP"]));
+        assert_eq!(q["filters"][2]["field"], "countriesOrRegions");
+        assert_eq!(q["filters"][2]["value"], json!(["US"]));
+        assert_eq!(q["filters"][3]["field"], "terms");
+        assert_eq!(q["sorting"][0]["field"], "popularity");
+        assert_eq!(q["sorting"][0]["order"], "DESC");
+        let no_sort = keyword_suggestions_query_body(1, None, &[], 0, 20, false);
+        let q2: Value = serde_json::from_str(&no_sort).unwrap();
+        assert!(q2.get("sorting").is_none());
+    }
+
+    #[test]
+    fn phrase_search_body_uses_in_without_promoted_object() {
+        let body = phrase_or_category_query_body(
+            "phrase",
+            "SEARCH",
+            None,
+            &["task manager".into(), "to do list".into()],
+            None,
+            0,
+            50,
+            false,
+        );
+        let q: Value = serde_json::from_str(&body).unwrap();
+        let fields: Vec<_> = q["filters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["field"].as_str().unwrap())
+            .collect();
+        assert!(fields.contains(&"queryType"));
+        assert!(fields.contains(&"phrase"));
+        assert!(!fields.contains(&"promotedObjectId"));
+        assert_eq!(q["filters"][0]["value"], json!(["SEARCH"]));
+    }
+
+    #[test]
+    fn parse_keyword_and_phrase_suggestion_examples() {
+        let kw = parse_keyword_suggestions(
+            r#"{
+                "result": [
+                    {"text": "productivity app", "popularity": 85},
+                    {"text": "task manager", "popularity": 72},
+                    {"text": "ignored", "popularity": 140}
+                ],
+                "pagination": {"offset": 0, "pageSize": 20, "totalCount": 3}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(kw.len(), 2);
+        assert_eq!(kw[0].text, "productivity app");
+        assert_eq!(kw[0].popularity, Some(85));
+
+        let phrases = parse_phrase_suggestions(
+            r#"{
+                "result": [
+                    {"phrase": "best productivity apps", "popularity": 0},
+                    {"phrase": "task management tools", "popularity": 75}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(phrases[0].popularity, Some(0));
+        assert_eq!(phrases[1].text, "task management tools");
+    }
+
+    #[test]
+    fn parse_target_cpa_object() {
+        let got = parse_target_cpa_suggestion(
+            r#"{
+                "result": {
+                    "promotedObjectId": "987654321",
+                    "suggestedTargetCPA": {"amount": "1.20", "currency": "USD"},
+                    "countryOrRegion": ["US"],
+                    "appCategory": "Games"
+                }
+            }"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(got.amount.as_deref(), Some("1.20"));
+        assert_eq!(got.currency.as_deref(), Some("USD"));
+        assert_eq!(got.country_or_region, vec!["US"]);
+    }
+
+    #[test]
+    fn suggest_keywords_retries_without_sorting_on_400() {
+        let token_json = r#"{"access_token":"tok-live","expires_in":3600}"#;
+        let ok_json = r#"{"result":[{"text":"recipe manager","popularity":70}],"error":null}"#;
+        let http = MockTransport::new(vec![
+            ("appleid.apple.com/auth/oauth2/token".into(), Ok(token_json.into())),
+            (
+                "/suggestions/keywords/query".into(),
+                Err(AdsError::Status {
+                    status: 400,
+                    url: keyword_suggestions_url(),
+                }),
+            ),
+            ("/suggestions/keywords/query".into(), Ok(ok_json.into())),
+        ]);
+        let client = AdsClient::new(test_creds());
+        let rows = client
+            .suggest_keywords(&http, 123456, "us", &[])
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text, "recipe manager");
+        let calls = http.calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        let first: Value = serde_json::from_str(&calls[1].2).unwrap();
+        assert!(first.get("sorting").is_some());
+        let retry: Value = serde_json::from_str(&calls[2].2).unwrap();
+        assert!(retry.get("sorting").is_none());
+        assert!(calls[1]
+            .1
+            .iter()
+            .any(|(k, v)| k == "X-AP-Context" && v == "adAccountId=40669820"));
+        assert!(!calls[1].0.contains("searchads.apple.com"));
     }
 }

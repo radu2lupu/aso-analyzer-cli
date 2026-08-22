@@ -1,8 +1,8 @@
 {
   "name": "aso-analyzer",
   "displayName": "ASO Analyzer",
-  "version": "0.3.1",
-  "description": "App Store keyword research for agents: find underserved keywords, score popularity/difficulty/opportunity, and check real search ranks via the local aso CLI.",
+  "version": "0.4.0",
+  "description": "App Store keyword research and paid Apple Search Ads keyword selection for agents via the local aso CLI.",
   "author": {
     "name": "radu"
   },

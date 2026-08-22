@@ -1,8 +1,9 @@
 # Roadmap
 
-Current state: v0.3.1. Six commands (research, score, rank, suggest,
-search, popularity). Public Apple endpoints by default; optional Apple Ads
-Platform API v1 search-term popularity when credentials are set. No backlog
+Current state: v0.4.0. Seven commands (research, score, rank, suggest,
+search, popularity, bid). Public Apple endpoints by default; optional Apple
+Ads Platform API v1 search-term popularity and paid-keyword suggestions
+when credentials are set. `bid` also runs without creds. No backlog
 commitments; items below are candidates, unordered.
 
 ## Candidate improvements
@@ -18,4 +19,4 @@ commitments; items below are candidates, unordered.
 - **Google Play support.** Same workflow against Play Store public data.
 - **CSV output.** Alternative output format for spreadsheet workflows.
 
-history: CH-0001, CH-0003, CH-0005, CH-0006
+history: CH-0001, CH-0003, CH-0005, CH-0006, CH-0007

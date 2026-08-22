@@ -4,7 +4,7 @@
 
 # aso-analyzer-cli
 
-**App Store keyword research from your terminal. No accounts required.** Optional Apple Ads Platform API credentials unlock official search-term popularity; without them, `aso` keeps the derived 5–100 score.
+**App Store keyword research from your terminal. No accounts required.** Optional Apple Ads Platform API credentials unlock official search-term popularity and a richer `aso bid` paid-keyword list; without them, organic scores stay derived and `bid` still runs on public signals.
 
 `aso` tells you which App Store keywords are worth targeting: how much search
 demand a keyword has (**popularity**), how hard it is to rank for
@@ -121,6 +121,34 @@ aso popularity "task manager" "to do list"
 aso --genre PRODUCTIVITY_UTILITIES --country us popularity "journal"
 ```
 
+### `aso bid <app_id> [seeds...]` — paid Apple Search Ads keywords
+
+Builds a **paid** keyword list for Apple's four search-results campaigns
+(Brand / Category / Competitor / Discovery). This is not organic metadata
+research: always include your own app/company name as Brand/EXACT, do not
+skip high organic difficulty, and competitor names of **comparable apps**
+are in-bounds. Non-substitute brands (delivery, restaurant chains) are
+rejected for a typical category app.
+
+Works **without** Ads credentials (public iTunes lookup + autosuggest +
+search). With Platform API v1 credentials, `aso` also pulls keyword
+suggestions, phrase SEARCH popularity, and relevant genre-report terms
+(`POST https://api.ads.apple.com/v1/suggestions/…` and the existing
+popularity report). It never calls Campaign Management API v5.
+
+```bash
+aso bid 1044867788
+aso --genre FOOD_DRINK bid 1044867788 "recipe manager" "meal plan"
+```
+
+JSON includes `keywords` (EXACT for Brand/Category/Competitor, plus the
+same terms as Discovery/BROAD), `negatives` (those exacts applied to
+Discovery), `discovery.search_match: true` (empty Search Match ad group),
+and `ads_authenticated`. Search Match is a setting, not a match type.
+Exact includes close variants; match type cannot be edited after save.
+
+See [`skills/aso-bid-keywords/SKILL.md`](skills/aso-bid-keywords/SKILL.md).
+
 ### `aso search "<term>"` — raw competitor data
 
 The apps competing for a term with ratings, stars, release dates, and
@@ -195,6 +223,7 @@ everything else stays on the derived score.
 | App Store autosuggest (`MZSearchHints` + storefront header) | none | keyword expansion + the confidence cross-check |
 | `apps.apple.com/{cc}/iphone/search` embedded JSON | none | true ranking order for `rank` |
 | `POST https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query` | optional Apple Ads OAuth2 | official search-term popularity when the term is in Apple's genre/country report |
+| `POST https://api.ads.apple.com/v1/suggestions/keywords/query` (and phrases / categories / target-cpas) | optional Apple Ads OAuth2 | paid keyword ideas and phrase SEARCH popularity for `aso bid` |
 
 **Popularity (5–100)** is built from six signals: result count, leader
 strength (log-scaled ratings of the strongest top-half app), title-match
@@ -305,9 +334,11 @@ Do not scrape `app-ads.apple.com` cookies. Official API + credentials only.
 Everything is JSON on stdout; progress and errors go to stderr. Exit code 0
 on success, 1 on network/rate-limit failure, 130 on interrupt.
 
-An [Agent Skill](https://cursor.com/docs/skills) ships at
-[`skills/aso-keyword-research/`](skills/aso-keyword-research/SKILL.md). The
-skill drives this CLI — **`aso` must be on your `PATH`** (see
+Agent Skills ship at
+[`skills/aso-keyword-research/`](skills/aso-keyword-research/SKILL.md)
+(organic metadata) and
+[`skills/aso-bid-keywords/`](skills/aso-bid-keywords/SKILL.md) (paid Apple
+Search Ads). They drive this CLI — **`aso` must be on your `PATH`** (see
 [Installation](#installation) above).
 
 ### Cursor plugin

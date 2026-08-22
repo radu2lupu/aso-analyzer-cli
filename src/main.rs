@@ -16,6 +16,7 @@ use clap::{Parser, Subcommand};
 use serde_json::Value;
 
 use aso_cli::ads::{AdsClient, AdsCredentials};
+use aso_cli::bid::cmd_bid;
 use aso_cli::cache::Cache;
 use aso_cli::commands::{
     cmd_popularity, cmd_rank, cmd_research, cmd_score, cmd_search, cmd_suggest,
@@ -46,7 +47,15 @@ typical workflow:
   aso score \"kw1\" \"kw2\" --apps         deep-dive finalists, see competitors
   aso rank <app_id> \"kw1\" \"kw2\"        baseline your current ranks
   aso popularity \"kw1\" \"kw2\"           official Apple scores (Ads creds required)
+  aso bid <app_id> [seeds...]          paid Apple Search Ads keyword list
   (ship metadata, wait for reindex, re-run rank to measure)
+
+paid vs organic:
+  organic research never targets someone else's brand in metadata, and skips
+  your own brand name. aso bid is the opposite for paid Brand: always include
+  your app/company name as Brand/EXACT. High organic difficulty is not a skip
+  rule. Competitor campaigns are official. Discovery uses those terms as BROAD
+  plus an empty Search Match ad group; exact keywords become exact negatives.
 ";
 
 #[derive(Parser, Debug)]
@@ -116,6 +125,13 @@ enum Command {
     },
     /// Official Apple Ads search-term popularity (requires Ads API credentials)
     Popularity { terms: Vec<String> },
+    /// Paid Apple Search Ads keyword selection (Brand / Category / Competitor / Discovery)
+    Bid {
+        /// Numeric App Store id (trackId / adamId)
+        app_id: i64,
+        /// Optional feature seeds to expand (title is always used)
+        seeds: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -232,6 +248,9 @@ fn run(client: &HttpClient, cli: &Cli) -> Result<Value, HttpError> {
                 HttpError::Other("Apple Ads credentials are required for `popularity`".into())
             })?;
             cmd_popularity(client, &ads, terms, &cli.country, genre)
+        }
+        Command::Bid { app_id, seeds } => {
+            cmd_bid(client, ads_ref, *app_id, seeds, &cli.country, genre)
         }
     }
 }

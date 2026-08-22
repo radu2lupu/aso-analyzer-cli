@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use crate::http::{HttpClient, HttpError};
 
 pub const SEARCH_URL: &str = "https://itunes.apple.com/search";
+pub const LOOKUP_URL: &str = "https://itunes.apple.com/lookup";
 pub const HINTS_URL: &str =
     "https://search.itunes.apple.com/WebObjects/MZSearchHints.woa/wa/hints";
 pub const SSR_URL_TMPL: &str = "https://apps.apple.com/{country}/iphone/search";
@@ -105,6 +106,53 @@ fn parse_app(r: &Value) -> App {
             .unwrap_or("")
             .to_string(),
     }
+}
+
+/// Public iTunes lookup for a numeric App Store id (trackId / adamId).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppLookup {
+    pub app: App,
+    pub description: String,
+}
+
+/// Resolve one app from the public iTunes Lookup API (title, seller, genre, description).
+pub fn lookup_app(
+    client: &HttpClient,
+    app_id: i64,
+    country: &str,
+) -> Result<AppLookup, HttpError> {
+    let params = form_urlencoded(&[
+        ("id", &app_id.to_string()),
+        ("country", country),
+        ("entity", "software"),
+    ]);
+    let url = format!("{LOOKUP_URL}?{params}");
+    let body = client.get(&url, "search", &[])?;
+    parse_lookup_body(&body, app_id)
+}
+
+pub fn parse_lookup_body(body: &str, app_id: i64) -> Result<AppLookup, HttpError> {
+    let data: Value =
+        serde_json::from_str(body).map_err(|e| HttpError::Network(e.to_string()))?;
+    let results = data
+        .get("results")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for r in &results {
+        let app = parse_app(r);
+        if app.id == Some(app_id) || results.len() == 1 {
+            let description = r
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            return Ok(AppLookup { app, description });
+        }
+    }
+    Err(HttpError::Other(format!(
+        "App Store id {app_id} was not found via iTunes lookup"
+    )))
 }
 
 /// Top apps for a term via the iTunes Search API.
@@ -283,5 +331,34 @@ mod tests {
             .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
             .collect();
         assert_eq!(terms, vec!["journal", "journal prompts"]);
+    }
+
+    #[test]
+    fn parse_itunes_lookup_app() {
+        let body = r#"{
+            "resultCount": 1,
+            "results": [{
+                "trackId": 1044867788,
+                "trackName": "Paprika Recipe Manager 3",
+                "sellerName": "Hindsight Labs LLC",
+                "primaryGenreName": "Food & Drink",
+                "userRatingCount": 12000,
+                "averageUserRating": 4.8,
+                "bundleId": "com.hindsightlabs.paprika.ios.v3",
+                "description": "Save recipes from your browser."
+            }]
+        }"#;
+        let got = parse_lookup_body(body, 1044867788).unwrap();
+        assert_eq!(got.app.id, Some(1044867788));
+        assert_eq!(got.app.title, "Paprika Recipe Manager 3");
+        assert_eq!(got.app.seller, "Hindsight Labs LLC");
+        assert_eq!(got.app.genre, "Food & Drink");
+        assert!(got.description.contains("Save recipes"));
+    }
+
+    #[test]
+    fn lookup_missing_app_errors() {
+        let err = parse_lookup_body(r#"{"resultCount":0,"results":[]}"#, 1).unwrap_err();
+        assert!(matches!(err, HttpError::Other(m) if m.contains("1")));
     }
 }
