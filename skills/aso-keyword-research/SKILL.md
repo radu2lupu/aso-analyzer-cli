@@ -27,24 +27,34 @@ tell the user how to install it rather than inventing scores.
 | `aso rank <app_id> "<kw>" [...]` | App's position in real App Store search results. | ~2s per keyword |
 | `aso suggest "<term>"` | Raw Apple autosuggest (popularity-ordered, only real user search terms). | ~1s |
 | `aso search "<term>" [--limit N]` | Raw competitor apps for a term. | ~3s |
+| `aso popularity "<kw>" [...]` | Official Apple Ads search-term popularity. **Requires Ads credentials.** | ~1s after auth |
 
 Global flags: `--country <cc>` (two-letter storefront, default us; use local
 language for non-English storefronts, e.g. `--country de research "rezept"`),
-`--fresh` (bypass the 24h cache).
+`--fresh` (bypass the 24h cache), `--genre PRODUCTIVITY` (pin the Apple Ads
+search-term popularity report genre).
+
+Optional Apple Ads Platform API credentials (`APPLE_ADS_CLIENT_ID`,
+`APPLE_ADS_TEAM_ID`, `APPLE_ADS_KEY_ID`, `APPLE_ADS_PRIVATE_KEY` or
+`APPLE_ADS_PRIVATE_KEY_PATH`, `APPLE_ADS_AD_ACCOUNT_ID` or
+`APPLE_ADS_ORG_ID`) make `research` / `score` use official Apple popularity
+when the term appears in the genre report. **Never required.**
+`aso popularity` errors if they are missing.
 
 ## Interpreting output
 
-- `popularity` (5-100): estimated search demand. Relative ordering reliable,
-  absolute values are estimates.
+- `popularity` (5-100 derived, or Apple's 1-100): search demand used for
+  opportunity. Check `popularity_source` (`apple` | `derived`) and
+  `apple_search_popularity`.
 - `difficulty` (1-100): how hard to rank top-10 when targeting the exact
   phrase in title/subtitle. <30 easy, 30-50 doable for a small app, 50-65
   needs traction, >65 dominated.
 - `opportunity` (0-100): popularity gated by difficulty. Sort by this.
 - `classification`: Sweet Spot / Hidden Gem / Good Target are worth
   targeting; High Competition / Low Volume / Avoid are not.
-- `popularity_confidence`: `high` means the exact term appears in Apple's
-  autosuggest (real users type it). `low` means popularity may be inflated
-  by Apple backfilling results with big apps from broader terms — trust
+- `popularity_confidence`: `high` when `popularity_source` is `apple`, or
+  when the exact term appears in Apple's autosuggest. `low` means derived
+  popularity may be inflated by Apple backfilling results — trust
   difficulty, distrust popularity, and say so when reporting.
 - `difficulty_breakdown.is_brand_keyword`: true means the #1 app's publisher
   owns the term ("spotify"). Never recommend targeting a brand keyword.
@@ -96,10 +106,11 @@ visibility on German terms.
 
 ## Caveats to pass on to the user
 
-- All numbers are estimates; nobody outside Apple has real per-keyword
-  search counts. Commercial tools reading Apple Search Ads "popularity" are
-  quoting a relative ad metric that structurally broke in Oct 2025 (most
-  keywords pinned to the floor value of 5).
+- Derived numbers are estimates. With Ads credentials, `popularity_source:
+  "apple"` is Apple's Platform API search-term popularity (1–100), **not**
+  the collapsed v5 `/keywords/targeting` SAP score from Oct 2025.
+- The Platform API report is Apple's fixed top-term list per genre/country.
+  Terms that are not in the report stay on the derived score.
 - Difficulty answers "can I get indexed and into the top 10 by targeting the
   exact phrase", not "can I take #1 from an app with 200k ratings".
 - Ratings volume is the user's ceiling: metadata gets an app indexed,

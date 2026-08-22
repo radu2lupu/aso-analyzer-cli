@@ -1,8 +1,9 @@
 # Roadmap
 
-Current state: v0.2.0, Rust rewrite (zero Python). Five commands
-(research, score, rank, suggest, search) working against public Apple
-endpoints. No backlog commitments; items below are candidates, unordered.
+Current state: v0.3.0. Six commands (research, score, rank, suggest,
+search, popularity). Public Apple endpoints by default; optional Apple Ads
+Platform API v1 search-term popularity when credentials are set. No backlog
+commitments; items below are candidates, unordered.
 
 ## Candidate improvements
 
@@ -17,4 +18,4 @@ endpoints. No backlog commitments; items below are candidates, unordered.
 - **Google Play support.** Same workflow against Play Store public data.
 - **CSV output.** Alternative output format for spreadsheet workflows.
 
-history: CH-0001, CH-0003
+history: CH-0001, CH-0003, CH-0005
